@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -156,7 +157,7 @@ func utf16(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
 func ptr(s string) uintptr   { return uintptr(unsafe.Pointer(utf16(s))) }
 
 func messageBox(text string, flags uintptr) {
-	pMessageBoxW.Call(0, ptr(text), ptr("マイクラスキンVTuber 補助アプリ"), flags)
+	pMessageBoxW.Call(0, ptr(text), ptr("BlockTuber"), flags)
 }
 
 // ---- マウス入力 ----
@@ -307,7 +308,7 @@ func enableVisualStyles() {
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
 </assembly>`
-	path := filepath.Join(os.TempDir(), "mcskinvt-helper.manifest")
+	path := filepath.Join(os.TempDir(), "blocktuber.manifest")
 	if os.WriteFile(path, []byte(manifest), 0o644) != nil {
 		return
 	}
@@ -327,7 +328,7 @@ func main() {
 	runtime.LockOSThread()
 
 	// 二重起動の防止
-	_, _, err := pCreateMutexW.Call(0, 0, ptr("Local\\MCSkinVTuberHelper"))
+	_, _, err := pCreateMutexW.Call(0, 0, ptr("Local\\BlockTuberHelper"))
 	if errno, ok := err.(syscall.Errno); ok && errno == errAlready {
 		messageBox("補助アプリはすでに起動しています。", mbIconInfo)
 		return
@@ -356,13 +357,24 @@ func main() {
 	go pump(theHub, input)
 
 	// WebView2 があればウィンドウの中に設定ページを表示する。無ければ小さなウィンドウ＋ブラウザ。
-	if !runWebViewWindow(hInst) {
+	// 起動オプション --browser を付けると、WebView2 があっても小さなウィンドウ＋ブラウザにする
+	// （WebView2 の無い PC での動きの確認用。WebView2 の調子が悪いときの逃げ道にもなる）。
+	if hasArg("--browser") || !runWebViewWindow(hInst) {
 		runSmallWindow(hInst)
 	}
 	theData.flush()
 }
 
 var screenDPI = 96
+
+func hasArg(name string) bool {
+	for _, a := range os.Args[1:] {
+		if strings.EqualFold(a, name) {
+			return true
+		}
+	}
+	return false
+}
 
 // 96dpi 基準の大きさを、今の画面の拡大率に合わせる
 func sc(v int) uintptr { return uintptr(v * screenDPI / 96) }
@@ -396,7 +408,7 @@ func runSmallWindow(hInst uintptr) {
 
 	icon, _, _ := pLoadIconW.Call(0, idiApp)
 	arrow, _, _ := pLoadCursorW.Call(0, idcArrow)
-	className := utf16("MCSkinVTuberHelperWnd")
+	className := utf16("BlockTuberSmallWnd")
 	wc := wndClassEx{lpfnWndProc: syscall.NewCallback(wndProc), hInstance: hInst, hIcon: icon, hCursor: arrow, hbrBackground: brushWhite, lpszClassName: className, hIconSm: icon}
 	wc.cbSize = uint32(unsafe.Sizeof(wc))
 	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -407,7 +419,7 @@ func runSmallWindow(hInst uintptr) {
 	w, h := rc.right-rc.left, rc.bottom-rc.top
 	sw, _, _ := pGetSystemMetrics.Call(0)
 	sh, _, _ := pGetSystemMetrics.Call(1)
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), ptr("マイクラスキンVTuber 補助アプリ"),
+	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), ptr("BlockTuber "+version),
 		wsMainWindow, uintptr((int32(sw)-w)/2), uintptr((int32(sh)-h)/2), uintptr(w), uintptr(h), 0, 0, hInst, 0)
 	if hwnd == 0 {
 		messageBox("起動に失敗しました（ウィンドウを作れませんでした）。", mbIconError)
@@ -419,7 +431,7 @@ func runSmallWindow(hInst uintptr) {
 		pSendMessageW.Call(c, wmSetFont, f, 1)
 		return c
 	}
-	child("STATIC", "マイクラスキンVTuber", 0, 20, 16, 340, 26, 0, fTitle)
+	child("STATIC", "BlockTuber", 0, 20, 16, 340, 26, 0, fTitle)
 	hStatus = child("STATIC", "● 起動中", 0, 20, 46, 340, 22, idStatus, fBody)
 	child("BUTTON", "設定を開く", wsTabStop|bsDefPushButton, 20, 80, 164, 36, idOpen, fBody)
 	child("BUTTON", "OBS用URLをコピー", wsTabStop|bsPushButton, 196, 80, 164, 36, idCopy, fBody)

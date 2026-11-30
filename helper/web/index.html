@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>マイクラスキンVTuber</title>
+<title>BlockTuber</title>
 <style>
   :root {
     --bg: #17151c; --panel: #211e28; --line: #36313f; --text: #ece9f2; --muted: #a39db0;
@@ -62,6 +62,9 @@
   .btn.sub { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 400; margin-top: 8px; }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
   .copied { font-size: 12px; color: var(--accent); min-height: 1.2em; margin-top: 6px; }
+  footer.about { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+  footer.about p { color: var(--muted); font-size: 11.5px; line-height: 1.6; margin: 4px 0; }
+  footer.about a { color: var(--muted); }
   label.check { display: flex; gap: 8px; align-items: center; font-size: 13.5px; margin: 7px 0; }
   @media (max-width: 860px) { .app { grid-template-columns: 1fr; } aside.panel { max-height: none; } }
 </style>
@@ -77,7 +80,7 @@ const DEFAULTS = {
   v: 1,
   arm: "classic",      // classic | slim
   overlay: true,       // 2層目（帽子・上着）
-  layer3d: true,       // 2層目を立体にする（3D Skin Layers 風）
+  layer3d: true,       // 2層目を立体にする（ピクセルごとに厚みを付ける）
   thick: 3,            // 立体の厚み（0.1ピクセル単位）
   shade: "shaded",     // flat | shaded
   facing: "right",     // left | right
@@ -230,7 +233,7 @@ function pushAabbFace(out, lo, hi, dir, uv) {
   pushQuad(out, p, a, b, dir, [uv, uv, uv, uv]);
 }
 
-// 2層目を「ピクセルごとのブロック」にする（3D Skin Layers 風）
+// 2層目を「ピクセルごとのブロック」にする（ピクセルごとに厚みを付ける）
 function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip) {
   const half = tex.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]);
   const neg = d => d.map(x => -x);
@@ -449,6 +452,7 @@ const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
   views: 0,         // OBS（表示ページ）とのつながりの数。設定ページにだけ届く
+  version: "",      // 補助アプリのバージョン
   onchange: null,   // 接続状態が変わったとき
   oncfg: null,      // 設定が届いたとき（表示ページ）
   start(role) { if (!this.started) { this.started = true; if (role) this.role = role; this.connect(); } },
@@ -461,7 +465,7 @@ const Helper = {
     ws.onmessage = e => {
       let d; try { d = JSON.parse(e.data); } catch (err) { return; }
       if (d.t === "cfg") { this.oncfg && this.oncfg(d); return; }
-      if (d.t === "st") { this.views = d.views | 0; this.onchange && this.onchange(); return; }
+      if (d.t === "st") { this.views = d.views | 0; if (d.ver) this.version = d.ver; this.onchange && this.onchange(); return; }
       if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
       this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
     };
@@ -594,7 +598,7 @@ function startDisplay() {
    ===================================================================== */
 const UI_HTML = `
 <header class="bar">
-  <h1>マイクラスキンVTuber<small>試作版</small></h1>
+  <h1>BlockTuber<small id="ver"></small></h1>
   <span class="status" id="barStatus"></span>
   <span class="spacer"></span>
   <span class="flash" id="barFlash"></span>
@@ -614,7 +618,7 @@ const UI_HTML = `
     <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
       <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
     <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
-    <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする（3D Skin Layers風）</label>
+    <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする</label>
     <div class="row"><span>立体の厚み</span><input type="range" data-key="thick" min="2" max="15"><output></output></div>
 
     <h2>見た目</h2>
@@ -652,6 +656,14 @@ const UI_HTML = `
     <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、おまかせモーションで動きます。お試しモードはこのページ上のカーソルを追うだけなので、OBSの中では正面を向いたままになります。</p>
     <p class="note" id="appNote" style="display:none;margin-top:8px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると補助アプリも終了し、OBSのキャラは動かなくなります。</p>
     <button class="btn sub" id="reset">設定を初期値に戻す</button>
+
+    <footer class="about">
+      <p>BlockTuber：マイクラ（Minecraft Java 版）のスキン画像から、配信用の全身キャラを表示するツール</p>
+      <p lang="en">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+      <p>Minecraft の公式ツールではありません。Mojang・Microsoft とは関係ありません。</p>
+      <p>作者・お問い合わせ：shin_rikei（rikeigakari.shigoto@gmail.com）</p>
+      <p><a href="/licenses" target="_blank" rel="noopener">ライセンス（MIT）と使用ライブラリ</a></p>
+    </footer>
   </aside>
 </div>`;
 
@@ -677,9 +689,10 @@ function startSettings() {
       st.textContent = "● 起動中　OBSとはまだつながっていません";
       st.className = "status warn";
     }
+    $("ver").textContent = Helper.version;
     if (Helper.connected && dirty) save();
   };
-  if (window.mcskinInApp) $("appNote").style.display = "";
+  if (window.blocktuberInApp) $("appNote").style.display = "";
 
   // 設定は補助アプリに送って保存してもらう（OBSにもそこから届く）
   function save() {

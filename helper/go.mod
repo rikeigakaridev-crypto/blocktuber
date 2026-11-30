@@ -1,4 +1,4 @@
-module mcskinvtuber/helper
+module blocktuber/helper
 
 go 1.21
 

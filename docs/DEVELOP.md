@@ -1,0 +1,49 @@
+# 開発者向けメモ
+
+## 構成
+
+```
+blocktuber.exe（Go 製、Windows 用、これ1つで動く）
+ ├─ ウィンドウ：WebView2 で設定ページを表示（閉じると終了）
+ │    WebView2 が無い PC・起動オプション --browser のときは、小さなウィンドウ＋既定のブラウザ
+ ├─ Raw Input でマウスの「移動量」だけを読む（キーボードは読まない・フックも使わない）
+ ├─ 127.0.0.1:39391 で HTTP + WebSocket サーバー
+ │    /           設定ページ（web/index.html を exe に埋め込み）
+ │    /view       OBS 用の表示ページ（同じ index.html。パスで切り替え）
+ │    /api/state  保存済みの設定（JSON）
+ │    /licenses   ライセンス文（licenses.txt を埋め込み）
+ │    /ws?role=view|settings
+ └─ 設定を %AppData%\BlockTuber\settings.json に保存し、表示ページへ中継
+```
+
+| パス | 内容 |
+| --- | --- |
+| `helper/server.go` | 共通部分：ページ配信、WebSocket（自前実装）、設定の保存と中継、マウス入力の送信 |
+| `helper/main_windows.go` | Windows 用：起動処理、Raw Input、二重起動防止、ログ、WebView2 が無いときの小さなウィンドウ |
+| `helper/webview_windows.go` | Windows 用：設定ページを表示するウィンドウ（WebView2） |
+| `helper/main_other.go` | Windows 以外のテスト用：マウスの代わりに模擬入力を流す |
+| `helper/web/index.html` | 設定ページと表示ページ（3D 表示・動き・UI すべて） |
+| `helper/licenses.txt` | このツールと外部ライブラリのライセンス文 |
+| `tools/overlap-check.mjs` | ちらつき（面の重なり）の回帰テスト |
+
+## ビルド
+
+```
+cd helper
+go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=v0.0.0" -o ../dist/blocktuber.exe .
+```
+
+Linux / Mac では `go run .` で模擬入力のテスト版が起動します（ブラウザで `http://127.0.0.1:39391/` を開く）。
+
+## リリース
+
+`v0.1.0` のようなタグを push すると、GitHub Actions（`.github/workflows/build.yml`）が exe をビルドしてリリースを作ります。
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## 外部ライブラリを更新したとき
+
+`helper/licenses.txt` の内容（著作権表示・ライセンス文）が変わっていないか確認してください。

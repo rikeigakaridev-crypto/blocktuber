@@ -1,5 +1,8 @@
-# 下書き（未実行）：補助アプリ（Windows 用 exe）をビルドする。
-# 手動実行（Actions タブの「Run workflow」）または v から始まるタグの push で動く。
+# BlockTuber の exe（Windows 用）をビルドする。
+#
+# - v から始まるタグ（例：v0.1.0）を push すると、exe をビルドして GitHub のリリースに置く。
+# - Actions タブの「Run workflow」で手動実行すると、ビルドだけ行う（リリースは作らない。
+#   出来た exe は実行結果のページの Artifacts からダウンロードできる）。
 name: build
 
 on:
@@ -7,21 +10,64 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: write # リリースの作成に必要
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "stable"
+          cache-dependency-path: helper/go.sum
+
+      - name: Version
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build
         working-directory: helper
         env:
           GOOS: windows
           GOARCH: amd64
-        run: go build -trimpath -ldflags "-H windowsgui -s -w" -o ../dist/mcskin-vtuber.exe .
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=${{ steps.ver.outputs.version }}" -o ../dist/blocktuber.exe .
+
+      - name: Checksum
+        working-directory: dist
+        run: sha256sum blocktuber.exe > SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
-          name: mcskin-vtuber
-          path: dist/mcskin-vtuber.exe
+          name: blocktuber-${{ steps.ver.outputs.version }}
+          path: |
+            dist/blocktuber.exe
+            dist/SHA256SUMS.txt
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.version }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## ダウンロード
+          下の **blocktuber.exe** をダウンロードしてください。使い方は [README](https://github.com/${{ github.repository }}#readme) を見てください。
+
+          - 初回起動時に「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押してください（署名のない個人製アプリのため）。
+          - SHA256SUMS.txt は、ダウンロードしたファイルが壊れていないかを確かめるためのものです（通常は不要です）。
+
+          NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+          EOF
+          gh release create "$TAG" dist/blocktuber.exe dist/SHA256SUMS.txt \
+            --title "BlockTuber $TAG" --notes-file notes.md --verify-tag

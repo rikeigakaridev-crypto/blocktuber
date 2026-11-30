@@ -1,4 +1,4 @@
-// マイクラスキンVTuber 補助アプリ：共通部分
+// BlockTuber 補助アプリ：共通部分
 //
 //   - 設定ページ（/）と OBS 用の表示ページ（/view）を配信する
 //   - 設定ページで変えた内容を保存し、表示ページへリアルタイムで中継する
@@ -38,6 +38,14 @@ const (
 //go:embed web/index.html
 var indexHTML []byte
 
+// このツールと、exe に含まれる外部ライブラリのライセンス文（設定ページの「ライセンス」から表示）
+//
+//go:embed licenses.txt
+var licensesText []byte
+
+// バージョン。リリース用のビルドでは -ldflags "-X main.version=v0.1.0" のように埋め込む。
+var version = "開発版"
+
 // 自分自身のページ以外からのアクセスは断る（DNS リバインディング対策も兼ねて Host も見る）
 func sameOrigin(r *http.Request) bool {
 	host := r.Host
@@ -64,7 +72,7 @@ func newStore() *store {
 	if err != nil {
 		dir = "."
 	}
-	s := &store{path: filepath.Join(dir, "MCSkinVTuber", "settings.json")}
+	s := &store{path: filepath.Join(dir, "BlockTuber", "settings.json")}
 	if b, err := os.ReadFile(s.path); err == nil && json.Valid(b) {
 		s.state = b
 	}
@@ -245,11 +253,12 @@ func (h *hub) remove(c *client) {
 	}
 }
 
-// 設定ページへ、OBS（表示ページ）とのつながり具合を知らせる：{"t":"st","views":N}
+// 設定ページへ、OBS（表示ページ）とのつながり具合とバージョンを知らせる：{"t":"st","views":N,"ver":"v0.1.0"}
 // to が nil なら全部の設定ページへ、そうでなければその接続だけへ送る。
 func (h *hub) sendStatus(to *client) {
 	views, _ := h.counts()
-	msg := []byte(fmt.Sprintf(`{"t":"st","views":%d}`, views))
+	ver, _ := json.Marshal(version)
+	msg := []byte(fmt.Sprintf(`{"t":"st","views":%d,"ver":%s}`, views, ver))
 	if to != nil {
 		if to.send(msg) != nil {
 			h.remove(to)
@@ -340,6 +349,9 @@ func (h *hub) handlePage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(indexHTML)
+	case "/licenses":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write(licensesText)
 	case "/api/state":
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

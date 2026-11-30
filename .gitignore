@@ -2,3 +2,12 @@ dist/
 *.exe
 node_modules/
 tools/out/
+
+# 公開しないファイル（作者の手元だけに置く）
+CLAUDE.md
+CLAUDE.local.md
+SETUP.md
+RELEASE_TEST.md
+.claude/
+*.log
+.env

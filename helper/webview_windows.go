@@ -23,8 +23,8 @@ var (
 	webMinW      int32
 	webMinH      int32
 	webBgColor   = [3]uint8{0x17, 0x15, 0x1c} // 設定ページの背景色（#17151c）
-	webWndClass  = "MCSkinVTuberMainWnd"
-	webWndTitle  = "マイクラスキンVTuber"
+	webWndClass  = "BlockTuberMainWnd"
+	webWndTitle  = "BlockTuber"
 	webInitWidth = 1180 // 96dpi 基準のクライアント領域
 	webInitH     = 780
 )
@@ -108,7 +108,7 @@ func runWebViewWindow(hInst uintptr) bool {
 	}
 	webMinW, webMinH = int32(sc(720)), int32(sc(520))
 
-	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), ptr(webWndTitle), wsOverlappedWnd,
+	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), ptr(webWndTitle+" "+version), wsOverlappedWnd,
 		uintptr(work.left+(ww-w)/2), uintptr(work.top+(wh-h)/2), uintptr(w), uintptr(h), 0, 0, hInst, 0)
 	if hwnd == 0 {
 		log.Printf("ウィンドウを作れませんでした")
@@ -145,7 +145,7 @@ func runWebViewWindow(hInst uintptr) bool {
 	if c2 := web.GetController().GetICoreWebView2Controller2(); c2 != nil {
 		c2.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: webBgColor[0], G: webBgColor[1], B: webBgColor[2]})
 	}
-	web.Init("window.mcskinInApp = true;") // ページ側で「アプリの中で表示中」と分かるように
+	web.Init("window.blocktuberInApp = true;") // ページ側で「アプリの中で表示中」と分かるように
 	web.Resize()
 	web.Navigate(baseURL + "/")
 	web.Focus()
