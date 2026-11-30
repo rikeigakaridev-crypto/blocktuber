@@ -65,6 +65,9 @@
   .btn.sub { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 400; margin-top: 8px; }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
   .copied { font-size: 12px; color: var(--accent); min-height: 1.2em; margin-top: 6px; }
+  .swatch { display: flex; align-items: center; gap: 8px; }
+  .swatch i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
+  .swatch .note { margin: 0; }
   footer.about { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
   footer.about p { color: var(--muted); font-size: 11.5px; line-height: 1.6; margin: 4px 0; }
   footer.about a { color: var(--muted); }
@@ -103,6 +106,15 @@ const DEFAULTS = {
   follow: 25,          // 体の追従（%）
   breath: 50,          // ゆらぎの強さ（%）
   smooth: 50,          // なめらかさ（%）
+  blink: true,         // 自動でまばたきする（目のマスを塗ったときだけ）
+  blinkEvery: 4,       // まばたきの間隔の目安（秒）
+  blinkStyle: "down",  // down（眉毛が目の一番下まで下りる）| meet（上下から閉じる）
+  lidRows: 1,          // 上下から閉じるとき、目の下から上がってくる段数
+  faceTool: "brow",    // 設定画面で塗るもの
+  faceBrow: [],        // 眉毛のマス（顔の正面 8×8 の番号 = 行×8＋列）
+  faceEye: [],         // 目のマス（まばたきで閉じる範囲。一番下の段が「目の下」）
+  faceSkin: "",        // 肌の色（#rrggbb。空なら眉毛・目以外で一番多い色）
+  faceSkinLow: "",     // 下から上がってくる肌の色（空なら肌の色と同じ）
 };
 
 // 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
@@ -628,6 +640,118 @@ class Motion {
 }
 
 /* =====================================================================
+   まばたき：顔（1層目の正面 8×8）の眉毛・目のマスを指定し、テクスチャを書き換えて閉じる
+   - down：眉毛が目の一番下の段まで下りてきて目をふさぎ、眉毛があった所は肌の色になる
+   - meet：眉毛が下りると同時に、目の下から lidRows 段だけ「下の肌の色」が上がってくる
+   - 眉毛を指定していない側は、目のマスが上から肌の色で埋まる
+   - 中央の線の左右で別々の目として扱う（外部から目の開きが届けば左右別々に閉じる）
+   ===================================================================== */
+const Face = (() => {
+  const FX = 8, FY = 8;   // スキン画像の中の、顔の正面（1層目）の左上
+  const side = i => ((i % 8) < 4 ? 0 : 1);   // 0 = 画面の左に見える目、1 = 右
+  const at = (px, i) => { const o = ((FY + ((i / 8) | 0)) * 64 + FX + (i % 8)) * 4; return [px[o], px[o + 1], px[o + 2], px[o + 3]]; };
+  const hex = c => "#" + c.slice(0, 3).map(v => v.toString(16).padStart(2, "0")).join("");
+  const fromHex = h => /^#[0-9a-f]{6}$/i.test(h || "") ? [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)).concat(255) : null;
+
+  // 肌の色：指定が無ければ、眉毛・目以外で一番多い色
+  function skinColor(px, cfg) {
+    const c = fromHex(cfg.faceSkin);
+    if (c) return c;
+    const used = new Set([...(cfg.faceBrow || []), ...(cfg.faceEye || [])]), count = new Map();
+    let best = null, bestN = 0;
+    for (let i = 0; i < 64; i++) {
+      if (used.has(i)) continue;
+      const p = at(px, i); if (p[3] < 128) continue;
+      const k = hex(p), n = (count.get(k) || 0) + 1; count.set(k, n);
+      if (n > bestN) { bestN = n; best = p; }
+    }
+    return best;
+  }
+
+  // 閉じ具合 close = [画面の左の目, 右の目]（0 = 開いている、1 = 閉じている）の顔 8×8（RGBA）を作る
+  function render(px, cfg, close) {
+    const out = new Uint8Array(64 * 4);
+    for (let i = 0; i < 64; i++) out.set(at(px, i), i * 4);
+    const skin = skinColor(px, cfg);
+    if (!skin) return out;
+    const low = fromHex(cfg.faceSkinLow) || skin;
+    const put = (c, r, color) => { if (r >= 0 && r < 8) out.set(color, (r * 8 + c) * 4); };
+    const row = i => (i / 8) | 0, col = i => i % 8;
+    for (const s of [0, 1]) {
+      const eye = (cfg.faceEye || []).filter(i => side(i) === s);
+      if (!eye.length || !close[s]) continue;
+      const brow = (cfg.faceBrow || []).filter(i => side(i) === s);
+      const eyeTop = Math.min(...eye.map(row)), eyeBot = Math.max(...eye.map(row)), H = eyeBot - eyeTop + 1;
+      const L = cfg.blinkStyle === "meet" ? clamp(cfg.lidRows || 1, 1, H) : 0;   // 下から上がる段数
+      const u = Math.round(close[s] * L);
+      if (brow.length) {
+        // 眉毛を d 段下げる：眉毛の上端から下げた眉毛の下端までを肌の色にしてから、眉毛を描く
+        const browTop = Math.min(...brow.map(row)), browBot = Math.max(...brow.map(row));
+        const D = L ? Math.max(0, eyeBot - L - browBot) : Math.max(1, eyeBot - browBot), d = Math.round(close[s] * D);
+        if (d) {
+          for (const c of new Set([...brow, ...eye].map(col))) for (let r = browTop; r <= browBot + d; r++) put(c, r, skin);
+          for (const b of brow) put(col(b), row(b) + d, at(px, b));
+        }
+      } else {
+        const d = Math.round(close[s] * (H - L));
+        for (const e of eye) if (row(e) < eyeTop + d) put(col(e), row(e), skin);
+      }
+      for (const c of new Set(eye.map(col))) for (let r = eyeBot - u + 1; r <= eyeBot; r++) put(c, r, low);
+    }
+    return out;
+  }
+
+  // 外部から届く目の開き（0〜1 くらい）→ 閉じ具合。eyeOpenAt 以上で開き、eyeShutAt 以下で閉じる（0.01 単位）
+  const toClose = (open, cfg) => {
+    const hi = (cfg.eyeOpenAt ?? 50) / 100, lo = Math.min(hi - 0.05, (cfg.eyeShutAt ?? 20) / 100);
+    return clamp((hi - open) / (hi - lo), 0, 1);
+  };
+
+  // 1回のまばたき：閉じる 70ms → 閉じたまま 40ms → 開く 70ms
+  const curve = t => (t < 0 ? 0 : t < 70 ? t / 70 : t < 110 ? 1 : t < 180 ? 1 - (t - 110) / 70 : 0);
+
+  class Anim {
+    constructor(rig, getCfg) {
+      this.rig = rig; this.getCfg = getCfg;
+      this.px = null; this.key = null; this.blinks = []; this.next = 0;
+      const loop = now => { this.tick(now); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    test() { const n = performance.now(); this.blinks = [n, n + 260]; }
+    tick(now) {
+      const rig = this.rig, cfg = this.getCfg();
+      if (rig.pixels !== this.px) { this.px = rig.pixels; this.key = null; }
+      if (!this.px) return;
+      const ready = (cfg.faceEye || []).length > 0;
+      let close = [0, 0];
+      const h = Helper.head, fresh = h && now - h.at < 1000;
+      if (ready && cfg.mode === "ext" && cfg.extBlink !== false && fresh && h.found && h.eyeL != null && h.eyeR != null) {
+        // 外部から目の開きが届いているときは、それに合わせる
+        close = [toClose(h.eyeL, cfg), toClose(h.eyeR, cfg)];
+        if (cfg.extFlip) close.reverse();
+      } else if (ready && cfg.blink && now >= this.next) {
+        // 自動：間隔の目安の 0.5〜1.5 倍でランダムに。ときどき 2 回続ける
+        this.blinks = [now];
+        if (Math.random() < 0.15) this.blinks.push(now + 260);
+        this.next = now + (cfg.blinkEvery || 4) * 1000 * (0.5 + Math.random());
+      }
+      if (ready && this.blinks.length) {
+        const v = Math.max(...this.blinks.map(b => curve(now - b)));
+        close = [Math.max(close[0], v), Math.max(close[1], v)];
+        if (this.blinks.every(b => now - b > 180)) this.blinks = [];
+      }
+      const key = [close.map(v => Math.round(v * 8)).join(), (cfg.faceBrow || []).join(), (cfg.faceEye || []).join(),
+        cfg.faceSkin, cfg.faceSkinLow, cfg.blinkStyle, cfg.lidRows].join("|");
+      if (key === this.key) return;
+      this.key = key;
+      rig.updatePixels(FX, FY, 8, 8, render(this.px, cfg, close));
+    }
+  }
+
+  return { at, hex, fromHex, skinColor, render, toClose, Anim };
+})();
+
+/* =====================================================================
    表示ページ（OBS用：/view）。設定は補助アプリから届く。
    ===================================================================== */
 function startDisplay() {
@@ -641,6 +765,7 @@ function startDisplay() {
   Helper.oncfg = d => { if (d.skin) rig.set({ ...DEFAULTS, ...d.cfg }, d.skin); };
   Helper.start("view");
   new Motion(rig);
+  new Face.Anim(rig, () => rig.cfg);
   if (EXT && EXT.display) EXT.display({ rig, host, Helper });
 }
 
@@ -700,6 +825,22 @@ const UI_HTML = `
     <div class="row"><span>ゆらぎ</span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
     <div class="row"><span>なめらかさ</span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
 
+    <h2>まばたき</h2>
+    <label class="check"><input type="checkbox" data-key="blink">自動でまばたきする</label>
+    <div class="row"><span>まばたきの間隔</span><input type="range" data-key="blinkEvery" min="2" max="10"><output></output></div>
+    <p class="note" style="margin:8px 0 4px">顔を拡大した図で、眉毛と目のマスを塗ってください</p>
+    <div class="seg" data-key="faceTool"><button data-v="brow">眉毛</button><button data-v="eye">目</button><button data-v="erase">消す</button></div>
+    <div class="seg" data-key="faceTool" style="margin-top:4px"><button data-v="skin">肌の色を選ぶ</button><button data-v="skinLow">下の肌の色を選ぶ</button></div>
+    <canvas id="faceCanvas" width="192" height="192" style="display:block;margin:8px auto;cursor:crosshair;touch-action:none;border:1px solid var(--line)"></canvas>
+    <div class="row two"><span>肌の色</span><span class="swatch"><i id="faceSw"></i><span id="faceSwText" class="note"></span></span></div>
+    <div class="row two"><span>下の肌の色</span><span class="swatch"><i id="faceSwLow"></i><span id="faceSwLowText" class="note"></span></span></div>
+    <p class="note" style="margin:8px 0 4px">閉じ方</p>
+    <div class="seg" data-key="blinkStyle"><button data-v="down">眉毛が下まで下りる</button><button data-v="meet">上下から閉じる</button></div>
+    <div id="faceMeet"><div class="row"><span>下から上がる段</span><input type="range" data-key="lidRows" min="1" max="3"><output></output></div></div>
+    <p class="note"><b style="color:#ffd23f">眉毛</b>と<b style="color:#3fd8ff">目</b>のマスを塗ると、まばたきするようになります。目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。「上下から閉じる」では、同時に目の下から肌が上がってきます。肌の色は、「選ぶ」ボタンを押してから顔のマスをクリックして決めます（選ばないと、肌の色は一番多い色、下の肌の色は肌の色と同じ）。中央の線の左右で、別々の目として扱います。</p>
+    <button class="btn sub" id="faceTest">まばたきを試す</button>
+    <button class="btn sub" id="faceClear">眉毛・目の指定を消す</button>
+
     <h2>OBSに載せる</h2>
     <p class="note">OBSで「ソースを追加 → ブラウザ」を選び、URL欄に次のURLを貼り付けます。幅1920・高さ1080がおすすめです。</p>
     <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
@@ -719,7 +860,7 @@ const UI_HTML = `
   </aside>
 </div>`;
 
-const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%" };
+const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段" };
 
 function startSettings() {
   document.body.insertAdjacentHTML("beforeend", UI_HTML);
@@ -757,6 +898,32 @@ function startSettings() {
     dirty = !Helper.send({ t: "cfg", cfg, skin });
   }
 
+  // まばたきの拡大図を描く
+  function drawFace() {
+    const cv = $("faceCanvas"), CELL = cv.width / 8, g = cv.getContext("2d"), px = rig.pixels;
+    g.clearRect(0, 0, cv.width, cv.height);
+    $("faceMeet").style.display = cfg.blinkStyle === "meet" ? "" : "none";
+    if (!px) { g.fillStyle = "#888"; g.font = "12px sans-serif"; g.fillText("スキンを読み込んでください", 18, 96); return; }
+    for (let i = 0; i < 64; i++) {
+      const p = Face.at(px, i);
+      g.fillStyle = `rgba(${p[0]},${p[1]},${p[2]},${p[3] / 255})`;
+      g.fillRect((i % 8) * CELL, ((i / 8) | 0) * CELL, CELL, CELL);
+    }
+    const mark = (list, color) => {
+      g.strokeStyle = color; g.lineWidth = 3;
+      for (const i of list || []) g.strokeRect((i % 8) * CELL + 2, ((i / 8) | 0) * CELL + 2, CELL - 4, CELL - 4);
+    };
+    mark(cfg.faceBrow, "#ffd23f");
+    mark(cfg.faceEye, "#3fd8ff");
+    g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(4 * CELL, 0); g.lineTo(4 * CELL, 8 * CELL); g.stroke();   // 左右の目の境目
+    const sk = Face.skinColor(px, cfg), low = Face.fromHex(cfg.faceSkinLow);
+    $("faceSw").style.background = sk ? Face.hex(sk) : "transparent";
+    $("faceSwText").textContent = cfg.faceSkin ? cfg.faceSkin : "自動（一番多い色）";
+    $("faceSwLow").style.background = low ? Face.hex(low) : (sk ? Face.hex(sk) : "transparent");
+    $("faceSwLowText").textContent = low ? cfg.faceSkinLow : "肌の色と同じ";
+  }
+
   function refresh(send) {
     document.querySelectorAll("[data-key]").forEach(n => {
       const k = n.dataset.key;
@@ -768,6 +935,7 @@ function startSettings() {
         n.nextElementSibling.textContent = ext != null ? ext : k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : cfg[k] + (UNITS[k] || "");
       }
     });
+    drawFace();
     if (EXT && EXT.onRefresh) EXT.onRefresh(cfg);
     $("empty").style.display = skin ? "none" : "";
     rig.set(cfg, skin);
@@ -821,8 +989,39 @@ function startSettings() {
     flashTimer = setTimeout(() => { $("copied").textContent = ""; $("barFlash").textContent = ""; }, 5000);
   }
 
+  // ---- まばたき：顔の拡大図で眉毛・目・肌の色を指定する ----
+  const face = new Face.Anim(rig, () => cfg);
+  const faceCv = $("faceCanvas");
+  const paintFace = e => {
+    const r = faceCv.getBoundingClientRect();
+    const cx = Math.floor((e.clientX - r.left) / r.width * 8), cy = Math.floor((e.clientY - r.top) / r.height * 8);
+    if (cx < 0 || cy < 0 || cx > 7 || cy > 7 || !rig.pixels) return;
+    const i = cy * 8 + cx, tool = cfg.faceTool;
+    if (tool === "skin" || tool === "skinLow") {
+      cfg[tool === "skin" ? "faceSkin" : "faceSkinLow"] = Face.hex(Face.at(rig.pixels, i));
+      refresh(); return;
+    }
+    const brow = cfg.faceBrow.filter(k => k !== i), eye = cfg.faceEye.filter(k => k !== i);
+    if (tool === "brow") brow.push(i);
+    if (tool === "eye") eye.push(i);
+    if (brow.join() === cfg.faceBrow.join() && eye.join() === cfg.faceEye.join()) return;
+    cfg.faceBrow = brow; cfg.faceEye = eye;
+    refresh();
+  };
+  let painting = false;
+  faceCv.addEventListener("pointerdown", e => { painting = true; faceCv.setPointerCapture(e.pointerId); paintFace(e); });
+  faceCv.addEventListener("pointermove", e => { if (painting) paintFace(e); });
+  faceCv.addEventListener("pointerup", () => { painting = false; });
+  $("faceTest").addEventListener("click", () => face.test());
+  $("faceClear").addEventListener("click", () => { cfg.faceBrow = []; cfg.faceEye = []; cfg.faceSkin = ""; cfg.faceSkinLow = ""; refresh(); });
+  // スキンを読み込み直したとき（読み込みは少し遅れて終わる）に拡大図を描き直す
+  let facePx = null;
+  setInterval(() => { if (rig.pixels !== facePx) { facePx = rig.pixels; drawFace(); } }, 300);
+
   $("reset").addEventListener("click", () => {
-    const arm = cfg.arm; cfg = { ...DEFAULTS, arm }; refresh();
+    // 腕の太さと、まばたきの眉毛・目・肌の色の指定はスキンに合わせたものなので残す
+    const { arm, faceBrow, faceEye, faceSkin, faceSkinLow } = cfg;
+    cfg = { ...DEFAULTS, arm, faceBrow, faceEye, faceSkin, faceSkinLow }; refresh();
   });
 
   Helper.onchange = showHelper;
