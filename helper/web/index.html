@@ -96,11 +96,11 @@ const DEFAULTS = {
   x: 12,               // 足元の位置（画面幅に対する%）
   y: 97,               // 足元の位置（画面高さに対する%）
   size: 55,            // キャラの高さ（画面高さに対する%）
-  mode: "helper",      // helper（マウス連動）| auto（おまかせ）| mouse（お試し）
+  mode: "helper",      // helper（マウス連動）| auto（自動）。以前の mouse（お試し）は廃止（自動として動く）
   sens: 10,            // マウス感度（0.1倍単位）
   ret: 50,             // 正面に戻る速さ（%）
   vert: true,          // マウスの上下でも頭を動かす
-  idleSec: 3,          // マウスが止まってから、おまかせに切り替えるまで（秒）
+  idleSec: 3,          // マウスが止まってから、自動の動きに切り替えるまで（秒）
   armSpread: 7,        // 腕の開き（度）
   maxYaw: 35,          // 頭の回転の大きさ（度）
   follow: 25,          // 体の追従（%）
@@ -537,16 +537,12 @@ class Motion {
     this.target = { yaw: 0, pitch: 0, roll: 0 };
     this.nextGlance = 0;
     this.off = { yaw: 0, pitch: 0 };   // マウス連動：動かした分の頭のずれ
-    this.mouse = null;       // {x, y} 画面座標
     this.last = performance.now();
-    window.addEventListener("pointermove", e => { this.mouse = { x: e.clientX, y: e.clientY }; });
-    document.addEventListener("pointerleave", () => { this.mouse = null; });
-    window.addEventListener("blur", () => { this.mouse = null; });
     const loop = now => { this.step(now); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   }
 
-  // おまかせ：ときどき見回す
+  // 自動：ときどき見回す
   glance(t, max, maxP, maxR) {
     if (t < this.nextGlance) return;
     if (this.nextGlance === 0) { this.nextGlance = t + rand(0.8, 2); return; }   // 切り替わった直後は少し間をおく
@@ -565,24 +561,12 @@ class Motion {
     const c = this.rig.cfg, t = now / 1000;
     const max = c.maxYaw, maxP = max * 0.6, maxR = Math.min(15, max * 0.4);
 
-    if (c.mode === "mouse") {
-      if (this.mouse) {
-        const h = this.rig.headPoint();
-        const dx = (this.mouse.x - h.x) / (h.w * 0.5);
-        const dy = (this.mouse.y - h.y) / (h.h * 0.5);
-        const worldYaw = clamp(dx, -1, 1) * 70;
-        this.target.yaw = clamp(worldYaw - (this.rig.facingDeg || 0), -max, max);
-        this.target.pitch = clamp(-dy * 60, -maxP, maxP);
-        this.target.roll = clamp(-dx * 4, -maxR, maxR);
-      } else {
-        this.target = { yaw: 0, pitch: 0, roll: 0 };
-      }
-    } else if (c.mode === "helper") {
+    if (c.mode === "helper") {
       Helper.start();
       const [mx, my] = Helper.take();
       const idle = !Helper.connected || now - Helper.lastMove > c.idleSec * 1000;
       if (idle) {
-        // 補助アプリがない／マウスが止まっている → おまかせ
+        // 補助アプリがない／マウスが止まっている → 自動の動き
         this.off = { yaw: 0, pitch: 0 };
         this.glance(t, max, maxP, maxR);
       } else if (Helper.cur) {
@@ -604,7 +588,7 @@ class Motion {
         this.target.roll = clamp(-this.off.yaw * 0.12, -maxR, maxR);
       }
     } else if (c.mode === "ext") {
-      // 外部から届く頭の向きに合わせる。顔が見えなくなったら正面に戻り、しばらく見えなければおまかせ
+      // 外部から届く頭の向きに合わせる。顔が見えなくなったら正面に戻り、しばらく見えなければ自動の動き
       Helper.start();
       const h = Helper.head, fresh = h && now - h.at < 1000;
       if (fresh && h.found) {
@@ -814,12 +798,12 @@ const UI_HTML = `
 
     <h2>動き</h2>
     <div class="row two"><span>モード</span>
-      <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">おまかせ</button><button data-v="mouse">お試し</button></div></div>
+      <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">自動</button></div></div>
     <div id="extPanel"></div>
     <div class="row"><span>マウス感度</span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
     <div class="row"><span>戻る速さ</span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
     <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
-    <div class="row"><span>おまかせまで</span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
+    <div class="row"><span>自動になるまで</span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
     <div class="row"><span>頭の回転</span><input type="range" data-key="maxYaw" min="5" max="60"><output></output></div>
     <div class="row"><span>体の追従</span><input type="range" data-key="follow" min="0" max="80"><output></output></div>
     <div class="row"><span>ゆらぎ</span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
@@ -846,7 +830,7 @@ const UI_HTML = `
     <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
     <button class="btn" id="copy">OBS用URLをコピー</button>
     <div class="copied" id="copied"></div>
-    <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、おまかせモーションで動きます。お試しモードはこのページ上のカーソルを追うだけなので、OBSの中では正面を向いたままになります。</p>
+    <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、自動の動き（ときどき見回す）になります。</p>
     <p class="note" id="appNote" style="display:none;margin-top:8px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると補助アプリも終了し、OBSのキャラは動かなくなります。</p>
     <button class="btn sub" id="reset">設定を初期値に戻す</button>
 
@@ -1031,7 +1015,11 @@ function startSettings() {
   // 保存されている設定を読み込む
   if (location.protocol === "http:") {
     fetch("/api/state", { cache: "no-store" }).then(r => r.json()).then(st => {
-      if (st && st.cfg) { cfg = { ...DEFAULTS, ...st.cfg }; skin = st.skin || null; refresh(false); }
+      if (st && st.cfg) {
+        cfg = { ...DEFAULTS, ...st.cfg }; skin = st.skin || null;
+        if (cfg.mode === "mouse") cfg.mode = "auto";   // 廃止した「お試し」は「自動」に
+        refresh(false);
+      }
     }).catch(() => {});
   }
 }
