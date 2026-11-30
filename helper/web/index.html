@@ -107,7 +107,7 @@ const DEFAULTS = {
 
 // 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
 //   defaults        設定の初期値に足す項目
-//   settings(ctx)   設定ページの部品を足す（モードのボタンなど）。ctx = { $, modeSeg, panel, getCfg, refresh, Helper }
+//   settings(ctx)   設定ページの部品を足す（モードのボタンなど）。ctx = { $, modeSeg, panel, getCfg, refresh, Helper, rig }
 //   onRefresh(cfg)  設定が変わるたび（設定ページ）
 //   format(k, v)    スライダーの数値の表示（文字列を返すと置き換え）
 //   onMessage(d)    補助アプリからの {"t":"x",...}
@@ -396,6 +396,16 @@ class SkinRig {
 
   pose(p) { this.p = p; this.draw(); }
 
+  // スキン画像の一部を差し替えて表示する（元の画像 this.pixels は変えない）。data は w×h の RGBA。
+  // 追加機能（表情など）用。次に描くときから反映される。
+  updatePixels(x, y, w, h, data) {
+    if (this.failed || !this.pixels) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  }
+
   draw() {
     if (this.failed) return;
     const gl = this.gl, cv = this.canvas, c = this.cfg, p = this.p;
@@ -465,7 +475,8 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
-  head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, at}（度。+yaw で画面の右を向く）
+  head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, eyeL, eyeR, at}
+                    // （度。+yaw で画面の右を向く。eyeL/eyeR は画面の左／右に見える目の開き 0〜1、無ければ null）
   lastFace: -Infinity,
   views: 0,         // OBS（表示ページ）とのつながりの数。設定ページにだけ届く
   version: "",      // 補助アプリのバージョン
@@ -483,7 +494,8 @@ const Helper = {
       if (d.t === "cfg") { this.oncfg && this.oncfg(d); return; }
       if (d.t === "head") {
         const now = performance.now();
-        this.head = { found: !!d.found, yaw: +d.yaw || 0, pitch: +d.pitch || 0, roll: +d.roll || 0, at: now };
+        const eye = v => (v == null ? null : +v);
+        this.head = { found: !!d.found, yaw: +d.yaw || 0, pitch: +d.pitch || 0, roll: +d.roll || 0, eyeL: eye(d.eyeL), eyeR: eye(d.eyeR), at: now };
         if (d.found) this.lastFace = now;
         return;
       }
@@ -720,7 +732,7 @@ function startSettings() {
   // 追加機能の部品は、下で操作を受け付ける準備をする前に足す
   if (EXT && EXT.settings) EXT.settings({
     $, modeSeg: document.querySelector('.seg[data-key="mode"]'), panel: $("extPanel"),
-    getCfg: () => cfg, refresh: () => refresh(), Helper,
+    getCfg: () => cfg, refresh: () => refresh(), Helper, rig,
   });
   const showHelper = () => {
     const st = $("barStatus");
