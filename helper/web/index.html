@@ -475,8 +475,9 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
-  head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, eyeL, eyeR, at}
-                    // （度。+yaw で画面の右を向く。eyeL/eyeR は画面の左／右に見える目の開き 0〜1、無ければ null）
+  head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, eyeL, eyeR, gx, at}
+                    // （度。+yaw で画面の右を向く。eyeL/eyeR は画面の左／右に見える目の開き 0〜1、
+                    //   gx は目線の左右 -1〜1（+ で画面の右）。無ければ null）
   lastFace: -Infinity,
   views: 0,         // OBS（表示ページ）とのつながりの数。設定ページにだけ届く
   version: "",      // 補助アプリのバージョン
@@ -495,7 +496,7 @@ const Helper = {
       if (d.t === "head") {
         const now = performance.now();
         const eye = v => (v == null ? null : +v);
-        this.head = { found: !!d.found, yaw: +d.yaw || 0, pitch: +d.pitch || 0, roll: +d.roll || 0, eyeL: eye(d.eyeL), eyeR: eye(d.eyeR), at: now };
+        this.head = { found: !!d.found, yaw: +d.yaw || 0, pitch: +d.pitch || 0, roll: +d.roll || 0, eyeL: eye(d.eyeL), eyeR: eye(d.eyeR), gx: eye(d.gx), at: now };
         if (d.found) this.lastFace = now;
         return;
       }
