@@ -587,7 +587,7 @@ class Motion {
         this.nextGlance = 0;
         const k = (c.extSens ?? 10) / 10, f = c.extFlip ? -1 : 1;
         this.target.yaw = clamp(h.yaw * k * f, -max, max);
-        this.target.pitch = c.vert ? clamp(h.pitch * k, -maxP, maxP) : 0;
+        this.target.pitch = clamp(h.pitch * k, -maxP, maxP);
         this.target.roll = clamp(h.roll * k * f, -maxR, maxR);
       } else if (fresh && now - Helper.lastFace < c.idleSec * 1000) {
         this.target = { yaw: 0, pitch: 0, roll: 0 };
