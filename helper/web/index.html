@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>マイクラスキンVTuber</title>
+<style>
+  :root {
+    --bg: #17151c; --panel: #211e28; --line: #36313f; --text: #ece9f2; --muted: #a39db0;
+    --accent: #e07ad8; --accent-ink: #1b1020;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; color: var(--text); background: var(--bg); }
+  body.display { background: transparent; overflow: hidden; }
+
+  /* ---------- 3D rig ---------- */
+  .stage { position: absolute; inset: 0; overflow: hidden; }
+
+  /* ---------- settings UI ---------- */
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 20px; min-height: 100%; }
+  header.top { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 14px; }
+  header.top h1 { margin: 0; font-size: 20px; }
+  header.top span { color: var(--muted); font-size: 13px; }
+  .preview-wrap { display: flex; flex-direction: column; gap: 10px; }
+  .preview {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; border: 1px solid var(--line);
+    background-color: #2a2731;
+    background-image: linear-gradient(45deg, #322e3a 25%, transparent 25%), linear-gradient(-45deg, #322e3a 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #322e3a 75%), linear-gradient(-45deg, transparent 75%, #322e3a 75%);
+    background-size: 32px 32px; background-position: 0 0, 0 16px, 16px -16px, -16px 0;
+    cursor: crosshair; touch-action: none;
+  }
+  .preview .hint { position: absolute; right: 10px; top: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .preview .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; pointer-events: none; }
+  .note { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin: 0; }
+  aside.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-y: auto; max-height: calc(100vh - 80px); }
+  .panel h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 18px 0 8px; letter-spacing: .04em; }
+  .panel h2:first-child { margin-top: 0; }
+  .row { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 8px; margin: 7px 0; font-size: 13.5px; }
+  .row.two { grid-template-columns: 112px 1fr; }
+  .row output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { flex: 1; background: transparent; color: var(--text); border: 0; padding: 6px 4px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .file { display: block; border: 1px dashed var(--line); border-radius: 8px; padding: 10px; text-align: center; font-size: 13px; cursor: pointer; color: var(--muted); }
+  .file:hover { border-color: var(--accent); color: var(--text); }
+  .file input { display: none; }
+  .btn { width: 100%; border: 0; border-radius: 8px; padding: 10px; font: inherit; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
+  .btn.sub { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 400; margin-top: 8px; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .copied { font-size: 12px; color: var(--accent); min-height: 1.2em; margin-top: 6px; }
+  label.check { display: flex; gap: 8px; align-items: center; font-size: 13.5px; margin: 7px 0; }
+  @media (max-width: 860px) { .app { grid-template-columns: 1fr; } aside.panel { max-height: none; } }
+</style>
+</head>
+<body>
+<script>
+"use strict";
+
+/* =====================================================================
+   設定
+   ===================================================================== */
+const DEFAULTS = {
+  v: 1,
+  arm: "classic",      // classic | slim
+  overlay: true,       // 2層目（帽子・上着）
+  layer3d: true,       // 2層目を立体にする（3D Skin Layers 風）
+  thick: 3,            // 立体の厚み（0.1ピクセル単位）
+  shade: "shaded",     // flat | shaded
+  facing: "right",     // left | right
+  angL: 20,            // 左向きの角度
+  angR: 20,            // 右向きの角度
+  camPitch: 8,         // 見下ろし角度
+  x: 12,               // 足元の位置（画面幅に対する%）
+  y: 97,               // 足元の位置（画面高さに対する%）
+  size: 55,            // キャラの高さ（画面高さに対する%）
+  mode: "helper",      // helper（マウス連動）| auto（おまかせ）| mouse（お試し）
+  sens: 10,            // マウス感度（0.1倍単位）
+  ret: 50,             // 正面に戻る速さ（%）
+  vert: true,          // マウスの上下でも頭を動かす
+  idleSec: 3,          // マウスが止まってから、おまかせに切り替えるまで（秒）
+  armSpread: 7,        // 腕の開き（度）
+  maxYaw: 35,          // 頭の回転の大きさ（度）
+  follow: 25,          // 体の追従（%）
+  breath: 50,          // ゆらぎの強さ（%）
+  smooth: 50,          // なめらかさ（%）
+};
+
+/* =====================================================================
+   スキン画像の読み込み（64x32の旧形式は64x64に変換）
+   ===================================================================== */
+function el(cls, parent) { const d = document.createElement("div"); d.className = cls; if (parent) parent.appendChild(d); return d; }
+
+function loadImage(src) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+}
+
+// 1つの箱（w,h,d / uv）の各面の位置
+function boxFaces(u, v, w, h, d) {
+  return {
+    top:    [u + d, v, w, d],
+    bottom: [u + d + w, v, w, d],
+    right:  [u, v + d, d, h],
+    front:  [u + d, v + d, w, h],
+    left:   [u + d + w, v + d, d, h],
+    back:   [u + 2 * d + w, v + d, w, h],
+  };
+}
+
+// 旧形式：右手足を左右反転して左手足を作る
+function mirrorLimb(ctx, srcU, srcV, dstU, dstV) {
+  const s = boxFaces(srcU, srcV, 4, 12, 4), t = boxFaces(dstU, dstV, 4, 12, 4);
+  const map = { top: "top", bottom: "bottom", front: "front", back: "back", right: "left", left: "right" };
+  for (const [sf, tf] of Object.entries(map)) {
+    const [su, sv, sw, sh] = s[sf], [tu, tv] = t[tf];
+    ctx.save();
+    ctx.translate(tu + sw, tv);
+    ctx.scale(-1, 1);
+    ctx.drawImage(ctx.canvas, su, sv, sw, sh, 0, 0, sw, sh);
+    ctx.restore();
+  }
+}
+
+async function normalizeSkin(src) {
+  const im = await loadImage(src);
+  if (im.width !== 64 || (im.height !== 64 && im.height !== 32)) {
+    throw new Error(`64×64 または 64×32 のスキン画像を選んでください（この画像は ${im.width}×${im.height}）`);
+  }
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 64;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(im, 0, 0);
+  const legacy = im.height === 32;
+  if (legacy) {
+    mirrorLimb(ctx, 0, 16, 16, 48);   // 右足 → 左足
+    mirrorLimb(ctx, 40, 16, 32, 48);  // 右腕 → 左腕
+  }
+  // スリム判定：右腕の 54〜55 列（20〜31 行）が全部透明ならスリム
+  let slim = !legacy;
+  if (slim) {
+    const px = ctx.getImageData(54, 20, 2, 12).data;
+    for (let i = 3; i < px.length; i += 4) if (px[i] !== 0) { slim = false; break; }
+  }
+  return { dataUrl: c.toDataURL("image/png"), slim };
+}
+
+/* =====================================================================
+   3D表示（WebGL、外部ライブラリなし）
+   座標はマイクラの1ピクセル＝1単位。y が上、キャラの正面は +z（画面手前）、
+   キャラの右手は -x（画面の左）。
+   ===================================================================== */
+const M4 = {
+  id() { return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; },
+  mul(a, b) {
+    const o = new Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+      let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s;
+    }
+    return o;
+  },
+  chain(...ms) { return ms.reduce((a, b) => M4.mul(a, b)); },
+  t(x, y, z) { const m = M4.id(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  rx(d) { const r = d * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; },
+  ry(d) { const r = d * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]; },
+  rz(d) { const r = d * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]; },
+  s(x, y, z) { return [x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]; },
+  persp(fovy, aspect, n, f) {
+    const t = 1 / Math.tan(fovy / 2);
+    return [t / aspect,0,0,0, 0,t,0,0, 0,0,(f + n) / (n - f),-1, 0,0,2 * f * n / (n - f),0];
+  },
+};
+
+// 箱の6面：角（半サイズに対する符号）、横方向・縦方向（テクスチャの u/v の向き）、法線
+const FACE_DEFS = {
+  front:  { c: [-1, 1, 1],  ua: [1, 0, 0],  A: 0, va: [0, -1, 0], B: 1, n: [0, 0, 1] },
+  back:   { c: [1, 1, -1],  ua: [-1, 0, 0], A: 0, va: [0, -1, 0], B: 1, n: [0, 0, -1] },
+  right:  { c: [-1, 1, -1], ua: [0, 0, 1],  A: 2, va: [0, -1, 0], B: 1, n: [-1, 0, 0] },
+  left:   { c: [1, 1, 1],   ua: [0, 0, -1], A: 2, va: [0, -1, 0], B: 1, n: [1, 0, 0] },
+  top:    { c: [-1, 1, -1], ua: [1, 0, 0],  A: 0, va: [0, 0, 1],  B: 2, n: [0, 1, 0] },
+  bottom: { c: [-1, -1, 1], ua: [1, 0, 0],  A: 0, va: [0, 0, -1], B: 2, n: [0, -1, 0] },
+};
+// 角のすき間を埋めるため、端のブロックを隣の面の方向へ伸ばす。
+// u0/u1/v0/v1 = その端で接している面。接している面が他パーツに隠れる面なら伸ばさない。
+const ADJ = {
+  front:  { u0: "right", u1: "left" },
+  back:   { u0: "left",  u1: "right" },
+  top:    { u0: "right", u1: "left", v0: "back",  v1: "front" },
+  bottom: { u0: "right", u1: "left", v0: "front", v1: "back" },
+};
+
+const add = (p, v, k) => [p[0] + v[0] * k, p[1] + v[1] * k, p[2] + v[2] * k];
+
+function pushQuad(out, p, a, b, n, uv) {
+  const v = [p, add(p, a, 1), add(add(p, a, 1), b, 1), add(p, b, 1)];
+  for (const i of [0, 1, 2, 0, 2, 3]) out.push(v[i][0], v[i][1], v[i][2], uv[i][0] / 64, uv[i][1] / 64, n[0], n[1], n[2]);
+}
+
+// テクスチャ付きの箱（size は実寸、tex は [w,h,d] のピクセル数）
+function pushBox(out, size, tex, u, v) {
+  const half = size.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]), e = 0.01;
+  for (const [name, F] of Object.entries(FACE_DEFS)) {
+    const p = F.c.map((s, i) => s * half[i]);
+    const [fu, fv, fw, fh] = f[name];
+    pushQuad(out, p, F.ua.map(x => x * size[F.A]), F.va.map(x => x * size[F.B]), F.n,
+      [[fu + e, fv + e], [fu + fw - e, fv + e], [fu + fw - e, fv + fh - e], [fu + e, fv + fh - e]]);
+  }
+}
+
+// 軸に沿った箱の1面（dir の向き）を単色で
+function pushAabbFace(out, lo, hi, dir, uv) {
+  const k = dir.findIndex(x => x !== 0), s = dir[k];
+  const a1 = (k + 1) % 3, a2 = (k + 2) % 3;
+  const p = [0, 0, 0]; p[k] = s > 0 ? hi[k] : lo[k]; p[a1] = lo[a1]; p[a2] = lo[a2];
+  const a = [0, 0, 0]; a[a1] = hi[a1] - lo[a1];
+  const b = [0, 0, 0]; b[a2] = hi[a2] - lo[a2];
+  pushQuad(out, p, a, b, dir, [uv, uv, uv, uv]);
+}
+
+// 2層目を「ピクセルごとのブロック」にする（3D Skin Layers 風）
+function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip) {
+  const half = tex.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]);
+  const neg = d => d.map(x => -x);
+  for (const [name, F] of Object.entries(FACE_DEFS)) {
+    if (skip.includes(name)) continue;   // 他のパーツに接していて見えない面は作らない
+    const corner = F.c.map((s, i) => s * half[i]);
+    const [fu, fv, fw, fh] = f[name];
+    const solid = (i, j) => i >= 0 && j >= 0 && i < fw && j < fh && alphaAt(fu + i, fv + j) >= 128;
+    for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
+      if (!solid(i, j)) continue;
+      // 端のブロックは、隣の面が見えるなら角を埋めるように伸ばす
+      const edge = (key, atEdge) => {
+        if (!atEdge) return 0;
+        const nb = ADJ[name] && ADJ[name][key];
+        return nb && !skip.includes(nb) ? T : 0;
+      };
+      const uLo = edge("u0", i === 0), uHi = edge("u1", i === fw - 1);
+      const vLo = edge("v0", j === 0), vHi = edge("v1", j === fh - 1);
+      const base = add(add(corner, F.ua, i), F.va, j);
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const su of [-uLo, 1 + uHi]) for (const sv of [-vLo, 1 + vHi]) for (const sn of [0, T]) {
+        const q = add(add(add(base, F.ua, su), F.va, sv), F.n, sn);
+        for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
+      }
+      const uv = [fu + i + 0.5, fv + j + 0.5];
+      const walls = [
+        [F.n, true],
+        [neg(F.ua), !solid(i - 1, j)], [F.ua, !solid(i + 1, j)],
+        [neg(F.va), !solid(i, j - 1)], [F.va, !solid(i, j + 1)],
+      ];
+      for (const [dir, show] of walls) if (show) pushAabbFace(out, lo, hi, dir.map(x => x || 0), uv);
+    }
+  }
+}
+
+const VS = `
+attribute vec3 aPos; attribute vec2 aUV; attribute vec3 aN;
+uniform mat4 uPV; uniform mat4 uM;
+varying vec2 vUV; varying vec3 vN;
+void main() { vUV = aUV; vN = (uM * vec4(aN, 0.0)).xyz; gl_Position = uPV * uM * vec4(aPos, 1.0); }`;
+const FS = `
+precision mediump float;
+uniform sampler2D uTex; uniform float uShade;
+varying vec2 vUV; varying vec3 vN;
+void main() {
+  vec4 c = texture2D(uTex, vUV);
+  if (c.a < 0.5) discard;
+  vec3 L = normalize(vec3(-0.35, 0.8, 0.6));
+  float l = min(1.0, 0.6 + 0.45 * max(dot(normalize(vN), L), 0.0));
+  gl_FragColor = vec4(c.rgb * mix(1.0, l, uShade), 1.0);
+}`;
+
+class SkinRig {
+  constructor(host) {
+    this.host = host;
+    this.cfg = { ...DEFAULTS };
+    this.skin = null;
+    this.parts = null;
+    this.p = { yaw: 0, pitch: 0, roll: 0, bodyYaw: 0, lift: 0, sway: 0, arm: 0 };
+    const cv = this.canvas = document.createElement("canvas");
+    cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
+    host.appendChild(cv);
+    const gl = this.gl = cv.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
+    if (!gl) { this.failed = true; return; }
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const pr = this.prog = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(pr);
+    this.loc = {
+      aPos: gl.getAttribLocation(pr, "aPos"), aUV: gl.getAttribLocation(pr, "aUV"), aN: gl.getAttribLocation(pr, "aN"),
+      uPV: gl.getUniformLocation(pr, "uPV"), uM: gl.getUniformLocation(pr, "uM"),
+      uTex: gl.getUniformLocation(pr, "uTex"), uShade: gl.getUniformLocation(pr, "uShade"),
+    };
+    this.tex = gl.createTexture();
+    new ResizeObserver(() => this.draw()).observe(host);
+  }
+
+  get facingDeg() { return this.cfg.facing === "left" ? -this.cfg.angL : this.cfg.angR; }
+
+  async set(cfg, skin) {
+    const old = this.cfg;
+    this.cfg = { ...cfg };
+    const meshChanged = old.arm !== cfg.arm || old.overlay !== cfg.overlay || old.layer3d !== cfg.layer3d || old.thick !== cfg.thick;
+    if (this.failed) return;
+    if (skin !== this.skin) {
+      this.skin = skin;
+      this.pixels = null;
+      if (!skin) { this.parts = null; this.draw(); return; }
+      const token = this.token = {};
+      const im = await loadImage(skin);
+      if (token !== this.token) return;
+      const c = document.createElement("canvas"); c.width = 64; c.height = 64;
+      const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
+      this.pixels = ctx.getImageData(0, 0, 64, 64).data;
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.buildMeshes();
+    } else if (meshChanged && this.pixels) {
+      this.buildMeshes();
+    }
+    this.draw();
+  }
+
+  buildMeshes() {
+    const gl = this.gl, c = this.cfg, aw = c.arm === "slim" ? 3 : 4;
+    const px = this.pixels, alphaAt = (x, y) => px[(y * 64 + x) * 4 + 3];
+    const T = (c.thick || 3) / 10;
+    // [サイズ, 1層目uv, 2層目uv, 2層目のふくらみ, 立体化しない面（他パーツに接する面）]
+    const defs = {
+      legR: [[4, 12, 4], [0, 16], [0, 32], 0.25, ["left", "top"]],
+      // 2層目のふくらみは隣同士で少しずつ変え、同じ平面に重ならないようにする
+      legL: [[4, 12, 4], [16, 48], [0, 48], 0.26, ["right", "top"]],
+      body: [[8, 12, 4], [16, 16], [16, 32], 0.27, ["top", "bottom"]],
+      armR: [[aw, 12, 4], [40, 16], [40, 32], 0.25, []],
+      armL: [[aw, 12, 4], [32, 48], [48, 48], 0.25, []],
+      head: [[8, 8, 8], [0, 0], [32, 0], 0.5, ["bottom"]],
+    };
+    if (this.parts) for (const p of Object.values(this.parts)) gl.deleteBuffer(p.buf);
+    this.parts = {};
+    for (const [name, [tex, uv, ov, inf, skip]] of Object.entries(defs)) {
+      const out = [];
+      pushBox(out, tex, tex, uv[0], uv[1]);
+      if (c.overlay) {
+        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip);
+        else pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
+      }
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+      this.parts[name] = { buf, count: out.length / 8 };
+    }
+  }
+
+  // 頭の位置（画面座標）
+  headPoint() {
+    const r = this.host.getBoundingClientRect(), c = this.cfg;
+    return { x: r.left + r.width * c.x / 100, y: r.top + r.height * (c.y / 100 - 28 / 32 * c.size / 100), w: r.width, h: r.height };
+  }
+
+  pose(p) { this.p = p; this.draw(); }
+
+  draw() {
+    if (this.failed) return;
+    const gl = this.gl, cv = this.canvas, c = this.cfg, p = this.p;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(this.host.clientWidth * dpr)), H = Math.max(1, Math.round(this.host.clientHeight * dpr));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!this.parts) return;
+
+    // カメラ：キャラの中心が (x%, 足元y% − 半身) に来るよう、視線は平行のまま投影をずらす
+    const size = c.size / 100, fov = 18 * Math.PI / 180, f = 1 / Math.tan(fov / 2);
+    const D = 16 * f / size;
+    const P = M4.persp(fov, W / H, Math.max(1, D - 48), D + 48);   // 奥行きの範囲を狭くして精度を上げる
+    const ox = c.x / 50 - 1, oy = 1 - 2 * (c.y / 100 - size / 2);
+    for (let col = 0; col < 4; col++) { P[col * 4] += ox * P[col * 4 + 3]; P[col * 4 + 1] += oy * P[col * 4 + 3]; }
+    const PV = M4.mul(P, M4.t(0, -16, -D));
+
+    const aw = c.arm === "slim" ? 3 : 4;
+    const root = M4.mul(M4.rx(c.camPitch), M4.ry(this.facingDeg));
+    // 呼吸：腰の位置は固定したまま、胴体を腰から上へわずかに伸ばす（上半身と下半身の間にすき間ができないように）
+    const upper = M4.chain(root, M4.t(0, 12, 0), M4.ry(p.bodyYaw));
+    const chest = 12 * p.lift;
+    // 接する面が同じ平面に重なってちらつかないよう、各パーツをごくわずかに離す
+    const g = 0.02;
+    // 腕と足は揺れると胴体の前後の面と重なるので、前後の厚みをわずかに薄くして常に胴体が手前に来るようにする
+    const armDepth = M4.s(1, 1, 0.99);
+    const mats = {
+      legR: M4.chain(root, M4.t(-2 - g / 4, 6 - g, 0), armDepth),
+      legL: M4.chain(root, M4.t(2 + g / 4, 6 - g, 0), armDepth),
+      body: M4.chain(upper, M4.s(0.995, 1 + p.lift, 1), M4.t(0, 6, 0)),   // 頭と同じ幅なので、側面が重ならないようわずかに細く
+      armR: M4.chain(upper, M4.t(-(4 + aw / 2 + g), 10 + chest, 0), M4.rz(-p.arm), M4.t(0, -4, 0), armDepth),
+      armL: M4.chain(upper, M4.t(4 + aw / 2 + g, 10 + chest, 0), M4.rz(p.arm), M4.t(0, -4, 0), armDepth),
+      head: M4.chain(upper, M4.t(0, 12 + chest + g, 0), M4.ry(p.yaw - p.bodyYaw), M4.rx(-p.pitch), M4.rz(-p.roll), M4.t(0, 4, 0)),
+    };
+
+    const L = this.loc;
+    gl.useProgram(this.prog);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.uniform1i(L.uTex, 0);
+    gl.uniform1f(L.uShade, c.shade === "shaded" ? 1 : 0);
+    gl.uniformMatrix4fv(L.uPV, false, PV);
+    for (const [name, part] of Object.entries(this.parts)) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.buf);
+      gl.enableVertexAttribArray(L.aPos); gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 32, 0);
+      gl.enableVertexAttribArray(L.aUV);  gl.vertexAttribPointer(L.aUV, 2, gl.FLOAT, false, 32, 12);
+      gl.enableVertexAttribArray(L.aN);   gl.vertexAttribPointer(L.aN, 3, gl.FLOAT, false, 32, 20);
+      gl.uniformMatrix4fv(L.uM, false, mats[name]);
+      gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    }
+  }
+}
+
+/* =====================================================================
+   動き
+   ===================================================================== */
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/* ---------------------------------------------------------------------
+   補助アプリとの接続（PC内の WebSocket）
+   --------------------------------------------------------------------- */
+const Helper = {
+  role: "view", ws: null, connected: false, started: false,
+  dx: 0, dy: 0, cur: null, lastMove: -Infinity,
+  onchange: null,   // 接続状態が変わったとき
+  oncfg: null,      // 設定が届いたとき（表示ページ）
+  start(role) { if (!this.started) { this.started = true; if (role) this.role = role; this.connect(); } },
+  connect() {
+    const host = location.protocol === "http:" ? location.host : "127.0.0.1:39391";
+    let ws;
+    try { ws = new WebSocket(`ws://${host}/ws?role=${this.role}`); } catch (e) { setTimeout(() => this.connect(), 2000); return; }
+    this.ws = ws;
+    ws.onopen = () => { this.connected = true; this.onchange && this.onchange(); };
+    ws.onmessage = e => {
+      let d; try { d = JSON.parse(e.data); } catch (err) { return; }
+      if (d.t === "cfg") { this.oncfg && this.oncfg(d); return; }
+      if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
+      this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
+    };
+    ws.onclose = () => {
+      const was = this.connected; this.connected = false; this.ws = null;
+      if (was && this.onchange) this.onchange();
+      setTimeout(() => this.connect(), 2000);
+    };
+  },
+  send(obj) {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify(obj));
+    return true;
+  },
+  take() { const r = [this.dx, this.dy]; this.dx = 0; this.dy = 0; return r; },
+};
+
+class Motion {
+  constructor(rig) {
+    this.rig = rig;
+    this.cur = { yaw: 0, pitch: 0, roll: 0 };
+    this.target = { yaw: 0, pitch: 0, roll: 0 };
+    this.nextGlance = 0;
+    this.off = { yaw: 0, pitch: 0 };   // マウス連動：動かした分の頭のずれ
+    this.mouse = null;       // {x, y} 画面座標
+    this.last = performance.now();
+    window.addEventListener("pointermove", e => { this.mouse = { x: e.clientX, y: e.clientY }; });
+    document.addEventListener("pointerleave", () => { this.mouse = null; });
+    window.addEventListener("blur", () => { this.mouse = null; });
+    const loop = now => { this.step(now); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+
+  // おまかせ：ときどき見回す
+  glance(t, max, maxP, maxR) {
+    if (t < this.nextGlance) return;
+    if (this.nextGlance === 0) { this.nextGlance = t + rand(0.8, 2); return; }   // 切り替わった直後は少し間をおく
+    if (Math.random() < 0.3) this.target = { yaw: 0, pitch: 0, roll: 0 };
+    else this.target = {
+      yaw: rand(-1, 1) * max,
+      pitch: rand(-0.4, 0.6) * maxP,
+      roll: Math.random() < 0.3 ? rand(-1, 1) * maxR : 0,
+    };
+    this.nextGlance = t + rand(1.6, 4.5);
+  }
+
+  step(now) {
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    const c = this.rig.cfg, t = now / 1000;
+    const max = c.maxYaw, maxP = max * 0.6, maxR = Math.min(15, max * 0.4);
+
+    if (c.mode === "mouse") {
+      if (this.mouse) {
+        const h = this.rig.headPoint();
+        const dx = (this.mouse.x - h.x) / (h.w * 0.5);
+        const dy = (this.mouse.y - h.y) / (h.h * 0.5);
+        const worldYaw = clamp(dx, -1, 1) * 70;
+        this.target.yaw = clamp(worldYaw - (this.rig.facingDeg || 0), -max, max);
+        this.target.pitch = clamp(-dy * 60, -maxP, maxP);
+        this.target.roll = clamp(-dx * 4, -maxR, maxR);
+      } else {
+        this.target = { yaw: 0, pitch: 0, roll: 0 };
+      }
+    } else if (c.mode === "helper") {
+      Helper.start();
+      const [mx, my] = Helper.take();
+      const idle = !Helper.connected || now - Helper.lastMove > c.idleSec * 1000;
+      if (idle) {
+        // 補助アプリがない／マウスが止まっている → おまかせ
+        this.off = { yaw: 0, pitch: 0 };
+        this.glance(t, max, maxP, maxR);
+      } else if (Helper.cur) {
+        // メニュー画面などカーソルが見えているとき：カーソルの方を向く（画面中央が正面）
+        this.nextGlance = 0;
+        this.target.yaw = clamp((Helper.cur.x - 0.5) * 2.4 * max, -max, max);
+        this.target.pitch = c.vert ? clamp(-(Helper.cur.y - 0.5) * 2.4 * maxP, -maxP, maxP) : 0;
+        this.target.roll = clamp(-(Helper.cur.x - 0.5) * 6, -maxR, maxR);
+      } else {
+        // ゲーム中：動かした方向に頭を振り、止まると正面に戻る（右に動かすと画面の右を向く）
+        this.nextGlance = 0;
+        const k = 0.06 * c.sens / 10;
+        this.off.yaw = clamp(this.off.yaw + mx * k, -max, max);
+        this.off.pitch = c.vert ? clamp(this.off.pitch - my * k, -maxP, maxP) : 0;
+        const back = Math.exp(-(0.5 + c.ret / 100 * 5) * dt);
+        this.off.yaw *= back; this.off.pitch *= back;
+        this.target.yaw = this.off.yaw;
+        this.target.pitch = this.off.pitch;
+        this.target.roll = clamp(-this.off.yaw * 0.12, -maxR, maxR);
+      }
+    } else {
+      this.glance(t, max, maxP, maxR);
+    }
+
+    const speed = 14 - (c.smooth / 100) * 12;      // なめらかさ 0% → 14, 100% → 2
+    const k = 1 - Math.exp(-speed * dt);
+    for (const key of ["yaw", "pitch", "roll"]) this.cur[key] += (this.target[key] - this.cur[key]) * k;
+
+    const amp = c.breath / 100;
+    const s = Math.sin(t * 2 * Math.PI / 3.6);
+    this.rig.pose({
+      yaw: this.cur.yaw,
+      pitch: this.cur.pitch + s * 1.5 * amp,
+      roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp,   // ゆっくりした首の揺れ
+      bodyYaw: this.cur.yaw * c.follow / 100,
+      lift: (s + 1) * 0.013 * amp,   // 胴体の伸び（割合）
+      arm: Math.max(0.5, c.armSpread + (s + 1) * 1.6 * amp),   // 完全に真下だと腕と胴体の面が平行に重なるので、最低0.5度は開く
+    });
+  }
+}
+
+/* =====================================================================
+   表示ページ（OBS用：/view）。設定は補助アプリから届く。
+   ===================================================================== */
+function startDisplay() {
+  document.body.className = "display";
+  const host = el("stage", document.body);
+  const rig = new SkinRig(host);
+  if (rig.failed) {
+    host.innerHTML = '<p style="color:#fff;background:#000a;padding:12px;font:14px sans-serif">このブラウザでは3D表示（WebGL）が使えません。OBSの設定で「ブラウザソースのハードウェアアクセラレーション」を有効にしてください。</p>';
+    return;
+  }
+  Helper.oncfg = d => { if (d.skin) rig.set({ ...DEFAULTS, ...d.cfg }, d.skin); };
+  Helper.start("view");
+  new Motion(rig);
+}
+
+/* =====================================================================
+   設定ページ
+   ===================================================================== */
+const UI_HTML = `
+<div class="app">
+  <header class="top"><h1>マイクラスキンVTuber</h1><span>試作版</span></header>
+  <div class="preview-wrap">
+    <div class="preview" id="preview">
+      <div class="empty" id="empty">右のパネルからスキン画像を読み込んでください</div>
+      <div class="hint">クリック・ドラッグで足元の位置を移動</div>
+    </div>
+    <p class="note">枠は配信画面（16:9）のイメージです。市松模様の部分は、OBSでは透明になります。</p>
+  </div>
+  <aside class="panel">
+    <h2>スキン</h2>
+    <label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64）</label>
+    <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
+      <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
+    <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
+    <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする（3D Skin Layers風）</label>
+    <div class="row"><span>立体の厚み</span><input type="range" data-key="thick" min="2" max="15"><output></output></div>
+
+    <h2>見た目</h2>
+    <div class="row two"><span>影</span>
+      <div class="seg" data-key="shade"><button data-v="flat">フラット</button><button data-v="shaded">立体的</button></div></div>
+    <div class="row two"><span>向き</span>
+      <div class="seg" data-key="facing"><button data-v="left">左向き</button><button data-v="right">右向き</button></div></div>
+    <div class="row"><span>左向きの角度</span><input type="range" data-key="angL" min="0" max="60"><output></output></div>
+    <div class="row"><span>右向きの角度</span><input type="range" data-key="angR" min="0" max="60"><output></output></div>
+    <div class="row"><span>見下ろし角度</span><input type="range" data-key="camPitch" min="0" max="25"><output></output></div>
+    <div class="row"><span>腕の開き</span><input type="range" data-key="armSpread" min="0" max="25"><output></output></div>
+
+    <h2>配置</h2>
+    <div class="row"><span>横の位置</span><input type="range" data-key="x" min="0" max="100"><output></output></div>
+    <div class="row"><span>縦の位置</span><input type="range" data-key="y" min="20" max="140"><output></output></div>
+    <div class="row"><span>大きさ</span><input type="range" data-key="size" min="10" max="120"><output></output></div>
+
+    <h2>動き</h2>
+    <div class="row two"><span>モード</span>
+      <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">おまかせ</button><button data-v="mouse">お試し</button></div></div>
+    <p class="note" id="helperStatus" style="margin:2px 0 6px"></p>
+    <div class="row"><span>マウス感度</span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
+    <div class="row"><span>戻る速さ</span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
+    <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
+    <div class="row"><span>おまかせまで</span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
+    <div class="row"><span>頭の回転</span><input type="range" data-key="maxYaw" min="5" max="60"><output></output></div>
+    <div class="row"><span>体の追従</span><input type="range" data-key="follow" min="0" max="80"><output></output></div>
+    <div class="row"><span>ゆらぎ</span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
+    <div class="row"><span>なめらかさ</span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
+
+    <h2>OBSに載せる</h2>
+    <p class="note">OBSで「ソースを追加 → ブラウザ」を選び、URL欄に次のURLを貼り付けます。幅1920・高さ1080がおすすめです。</p>
+    <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
+    <button class="btn" id="copy">OBS用URLをコピー</button>
+    <div class="copied" id="copied"></div>
+    <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、おまかせモーションで動きます。お試しモードはこのページ上のカーソルを追うだけなので、OBSの中では正面を向いたままになります。</p>
+    <button class="btn sub" id="reset">設定を初期値に戻す</button>
+  </aside>
+</div>`;
+
+const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%" };
+
+function startSettings() {
+  document.body.insertAdjacentHTML("beforeend", UI_HTML);
+  const $ = id => document.getElementById(id);
+  const preview = $("preview");
+  const rig = new SkinRig(preview);
+  new Motion(rig);
+
+  let cfg = { ...DEFAULTS }, skin = null, dirty = false;
+  const showHelper = () => {
+    $("helperStatus").textContent = Helper.connected
+      ? "● 補助アプリと接続中"
+      : "○ 補助アプリとつながっていません。補助アプリを起動してください（それまで設定は保存されません）";
+    $("helperStatus").style.color = Helper.connected ? "var(--accent)" : "#f0a040";
+    if (Helper.connected && dirty) save();
+  };
+
+  // 設定は補助アプリに送って保存してもらう（OBSにもそこから届く）
+  function save() {
+    if (!skin) return;
+    dirty = !Helper.send({ t: "cfg", cfg, skin });
+  }
+
+  function refresh(send) {
+    document.querySelectorAll("[data-key]").forEach(n => {
+      const k = n.dataset.key;
+      if (n.classList.contains("seg")) n.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === cfg[k]));
+      else if (n.type === "checkbox") n.checked = !!cfg[k];
+      else { n.value = cfg[k]; n.nextElementSibling.textContent = k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : cfg[k] + (UNITS[k] || ""); }
+    });
+    $("empty").style.display = skin ? "none" : "";
+    rig.set(cfg, skin);
+    if (send !== false) save();
+  }
+
+  document.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    cfg[seg.dataset.key] = b.dataset.v; refresh();
+  }));
+  document.querySelectorAll("input[data-key]").forEach(inp => inp.addEventListener("input", () => {
+    cfg[inp.dataset.key] = inp.type === "checkbox" ? inp.checked : Number(inp.value); refresh();
+  }));
+
+  $("file").addEventListener("change", async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    try {
+      const n = await normalizeSkin(url);
+      skin = n.dataUrl;
+      cfg.arm = n.slim ? "slim" : "classic";
+      refresh();
+    } catch (err) { alert(err.message || "画像を読み込めませんでした"); }
+    e.target.value = "";
+  });
+
+  // ドラッグで足元の位置を移動
+  let dragging = false;
+  const moveTo = e => {
+    const r = preview.getBoundingClientRect();
+    cfg.x = Math.round(clamp((e.clientX - r.left) / r.width * 100, 0, 100));
+    cfg.y = Math.round(clamp((e.clientY - r.top) / r.height * 100, 20, 140));
+    refresh();
+  };
+  preview.addEventListener("pointerdown", e => { dragging = true; preview.setPointerCapture(e.pointerId); moveTo(e); });
+  preview.addEventListener("pointermove", e => { if (dragging) moveTo(e); });
+  preview.addEventListener("pointerup", () => { dragging = false; });
+
+  $("copy").addEventListener("click", () => copyUrl("http://127.0.0.1:39391/view"));
+  async function copyUrl(url) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch (e) {
+      const ta = document.createElement("textarea"); ta.value = url; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+      ta.remove();
+    }
+    $("copied").textContent = ok ? "コピーしました。OBSのブラウザソースに貼り付けてください。" : "コピーできませんでした。";
+  }
+
+  $("reset").addEventListener("click", () => {
+    const arm = cfg.arm; cfg = { ...DEFAULTS, arm }; refresh();
+  });
+
+  Helper.onchange = showHelper;
+  Helper.start("settings");
+  showHelper();
+  refresh(false);
+  // 保存されている設定を読み込む
+  if (location.protocol === "http:") {
+    fetch("/api/state", { cache: "no-store" }).then(r => r.json()).then(st => {
+      if (st && st.cfg) { cfg = { ...DEFAULTS, ...st.cfg }; skin = st.skin || null; refresh(false); }
+    }).catch(() => {});
+  }
+}
+
+if (location.pathname.endsWith("/view") || location.hash === "#view") startDisplay();
+else startSettings();
+</script>
+</body>
+</html>
