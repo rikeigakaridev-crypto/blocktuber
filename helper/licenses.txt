@@ -8,7 +8,7 @@ https://github.com/rikeigakaridev-crypto/blocktuber
 
 MIT License
 
-Copyright (c) 2026 shin_rikei
+Copyright (c) 2026 shin_rikeigakari
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

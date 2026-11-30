@@ -61,7 +61,7 @@ WebView2（Windows に標準で入っている表示部品）が無い PC では
 
 ## 作者・お問い合わせ
 
-- 作者：shin_rikei
+- 作者：shin_rikeigakari
 - お問い合わせ：rikeigakari.shigoto@gmail.com
 
 不具合の報告や要望は、メールか GitHub の Issues でお願いします。
