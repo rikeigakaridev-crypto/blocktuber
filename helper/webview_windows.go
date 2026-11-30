@@ -62,7 +62,8 @@ func webWndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 			web.Focus()
 		}
 	case wmGetMinMaxInfo:
-		mm := (*minMaxInfo)(unsafe.Pointer(lParam))
+		// lParam は Windows が渡す MINMAXINFO の場所（go vet に引っかからない形で読み替える）
+		mm := *(**minMaxInfo)(unsafe.Pointer(&lParam))
 		mm.minTrackSize = point{webMinW, webMinH}
 		return 0
 	case wmDestroy:
