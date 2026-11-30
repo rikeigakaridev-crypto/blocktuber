@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -152,7 +153,7 @@ type actCtx struct {
 }
 
 func utf16(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
-func ptr(s string) uintptr  { return uintptr(unsafe.Pointer(utf16(s))) }
+func ptr(s string) uintptr   { return uintptr(unsafe.Pointer(utf16(s))) }
 
 func messageBox(text string, flags uintptr) {
 	pMessageBoxW.Call(0, ptr(text), ptr("マイクラスキンVTuber 補助アプリ"), flags)
@@ -334,6 +335,7 @@ func main() {
 
 	theData = newStore()
 	theHub = newHub(theData)
+	setupLog()
 	if err := startServer(theHub); err != nil {
 		messageBox("通信用のポート（"+port+"）を開けませんでした。\n他のアプリが使っている可能性があります。\n\n"+err.Error(), mbIconError)
 		return
@@ -348,16 +350,50 @@ func main() {
 	if dpi == 0 {
 		dpi = 96
 	}
-	sc := func(v int) uintptr { return uintptr(v * int(dpi) / 96) }
+	screenDPI = int(dpi)
+	hInst, _, _ := pGetModuleHandleW.Call(0)
+
+	go pump(theHub, input)
+
+	// WebView2 があればウィンドウの中に設定ページを表示する。無ければ小さなウィンドウ＋ブラウザ。
+	if !runWebViewWindow(hInst) {
+		runSmallWindow(hInst)
+	}
+	theData.flush()
+}
+
+var screenDPI = 96
+
+// 96dpi 基準の大きさを、今の画面の拡大率に合わせる
+func sc(v int) uintptr { return uintptr(v * screenDPI / 96) }
+
+// ログは設定と同じフォルダに残す（WebView2 の起動に失敗したときの原因調べ用）
+func setupLog() {
+	dir := filepath.Dir(theData.path)
+	os.MkdirAll(dir, 0o755)
+	f, err := os.OpenFile(filepath.Join(dir, "helper.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err == nil {
+		log.SetOutput(f)
+	}
+}
+
+// マウスの移動量を、ゲームが手前にあっても受け取る（キーボードは登録しない）
+func registerRawMouse(hwnd uintptr) bool {
+	dev := rawInputDevice{usagePage: 0x01, usage: 0x02, flags: ridevInputSink, target: hwnd}
+	r, _, _ := pRegisterRawInputDevices.Call(uintptr(unsafe.Pointer(&dev)), 1, unsafe.Sizeof(dev))
+	return r != 0
+}
+
+// WebView2 が使えないときの小さなウィンドウ（状態表示・設定を開く・URLコピー・終了）
+func runSmallWindow(hInst uintptr) {
 	font := func(px, weight int) uintptr {
-		f, _, _ := pCreateFontW.Call(uintptr(-px*int(dpi)/96), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, ptr("Yu Gothic UI"))
+		f, _, _ := pCreateFontW.Call(uintptr(-px*screenDPI/96), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, ptr("Yu Gothic UI"))
 		return f
 	}
 	fTitle, fBody, fSmall := font(18, 700), font(14, 400), font(12, 400)
 	brushWhite, _, _ = pCreateSolidBrush.Call(0xFFFFFF)
 	colorOK, colorNG = 0x2E7D32, 0x1A6FD6 // BGR：緑、オレンジ
 
-	hInst, _, _ := pGetModuleHandleW.Call(0)
 	icon, _, _ := pLoadIconW.Call(0, idiApp)
 	arrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 	className := utf16("MCSkinVTuberHelperWnd")
@@ -391,9 +427,7 @@ func main() {
 	child("STATIC", "OBSのURL： "+viewURL+"\nOBSより先に起動してください。このウィンドウを閉じると終了します。", 0, 20, 146, 340, 40, idNote, fSmall)
 	child("BUTTON", "終了", wsTabStop|bsPushButton, 280, 176, 80, 28, idQuit, fBody)
 
-	// マウスの移動量を、ゲームが手前にあっても受け取る（キーボードは登録しない）
-	dev := rawInputDevice{usagePage: 0x01, usage: 0x02, flags: ridevInputSink, target: hwnd}
-	if r, _, _ := pRegisterRawInputDevices.Call(uintptr(unsafe.Pointer(&dev)), 1, unsafe.Sizeof(dev)); r == 0 {
+	if !registerRawMouse(hwnd) {
 		messageBox("マウスの読み取りを開始できませんでした。", mbIconError)
 		return
 	}
@@ -402,8 +436,6 @@ func main() {
 	pUpdateWindow.Call(hwnd)
 	pSetTimer.Call(hwnd, 1, 1000, 0)
 	refreshStatus()
-
-	go pump(theHub, input)
 
 	// はじめて使うときは、設定ページを自動で開く
 	if theData.get() == nil {
@@ -422,5 +454,4 @@ func main() {
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
-	theData.flush()
 }

@@ -234,11 +234,29 @@ func (h *hub) broadcast(msg []byte, role string) {
 
 func (h *hub) remove(c *client) {
 	h.mu.Lock()
-	if h.clients[c] {
+	removed := h.clients[c]
+	if removed {
 		delete(h.clients, c)
 		c.conn.Close()
 	}
 	h.mu.Unlock()
+	if removed && c.role == "view" {
+		h.sendStatus(nil)
+	}
+}
+
+// 設定ページへ、OBS（表示ページ）とのつながり具合を知らせる：{"t":"st","views":N}
+// to が nil なら全部の設定ページへ、そうでなければその接続だけへ送る。
+func (h *hub) sendStatus(to *client) {
+	views, _ := h.counts()
+	msg := []byte(fmt.Sprintf(`{"t":"st","views":%d}`, views))
+	if to != nil {
+		if to.send(msg) != nil {
+			h.remove(to)
+		}
+		return
+	}
+	h.broadcast(msg, "settings")
 }
 
 func (h *hub) readLoop(c *client, r *bufio.Reader) {
@@ -300,11 +318,14 @@ func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.clients[c] = true
 	h.mu.Unlock()
-	// 表示ページには、つながった時点の設定をすぐ送る
+	// 表示ページには、つながった時点の設定をすぐ送る。設定ページには OBS との接続状態を知らせる。
 	if role == "view" {
 		if st := h.store.get(); st != nil {
 			c.send(append(append([]byte(`{"t":"cfg",`), st[1:len(st)-1]...), '}'))
 		}
+		h.sendStatus(nil)
+	} else {
+		h.sendStatus(c)
 	}
 	go h.readLoop(c, rw.Reader)
 }

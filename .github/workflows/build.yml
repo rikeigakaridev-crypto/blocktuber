@@ -20,8 +20,8 @@ jobs:
         env:
           GOOS: windows
           GOARCH: amd64
-        run: go build -trimpath -ldflags "-H windowsgui -s -w" -o ../dist/mcskin-helper.exe .
+        run: go build -trimpath -ldflags "-H windowsgui -s -w" -o ../dist/mcskin-vtuber.exe .
       - uses: actions/upload-artifact@v4
         with:
-          name: mcskin-helper
-          path: dist/mcskin-helper.exe
+          name: mcskin-vtuber
+          path: dist/mcskin-vtuber.exe

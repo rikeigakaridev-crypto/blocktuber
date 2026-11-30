@@ -18,10 +18,20 @@
   .stage { position: absolute; inset: 0; overflow: hidden; }
 
   /* ---------- settings UI ---------- */
-  .app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 20px; min-height: 100%; }
-  header.top { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 14px; }
-  header.top h1 { margin: 0; font-size: 20px; }
-  header.top span { color: var(--muted); font-size: 13px; }
+  /* 上部の状態バー：補助アプリ・OBS とのつながり、OBS用URLのコピー */
+  header.bar {
+    position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+    min-height: 52px; padding: 8px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header.bar h1 { margin: 0; font-size: 17px; white-space: nowrap; }
+  header.bar h1 small { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 8px; }
+  header.bar .status { font-size: 13px; color: var(--muted); }
+  header.bar .status.ok { color: #6fd08c; }
+  header.bar .status.warn { color: #f0a040; }
+  header.bar .spacer { flex: 1; }
+  header.bar .flash { font-size: 12px; color: var(--accent); }
+  header.bar .btn { width: auto; padding: 7px 14px; font-size: 13px; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 20px; }
   .preview-wrap { display: flex; flex-direction: column; gap: 10px; }
   .preview {
     position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; border: 1px solid var(--line);
@@ -34,7 +44,7 @@
   .preview .hint { position: absolute; right: 10px; top: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
   .preview .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; pointer-events: none; }
   .note { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin: 0; }
-  aside.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-y: auto; max-height: calc(100vh - 80px); }
+  aside.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-y: auto; max-height: calc(100vh - 92px); }
   .panel h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 18px 0 8px; letter-spacing: .04em; }
   .panel h2:first-child { margin-top: 0; }
   .row { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 8px; margin: 7px 0; font-size: 13.5px; }
@@ -438,6 +448,7 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
+  views: 0,         // OBS（表示ページ）とのつながりの数。設定ページにだけ届く
   onchange: null,   // 接続状態が変わったとき
   oncfg: null,      // 設定が届いたとき（表示ページ）
   start(role) { if (!this.started) { this.started = true; if (role) this.role = role; this.connect(); } },
@@ -450,6 +461,7 @@ const Helper = {
     ws.onmessage = e => {
       let d; try { d = JSON.parse(e.data); } catch (err) { return; }
       if (d.t === "cfg") { this.oncfg && this.oncfg(d); return; }
+      if (d.t === "st") { this.views = d.views | 0; this.onchange && this.onchange(); return; }
       if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
       this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
     };
@@ -581,8 +593,14 @@ function startDisplay() {
    設定ページ
    ===================================================================== */
 const UI_HTML = `
+<header class="bar">
+  <h1>マイクラスキンVTuber<small>試作版</small></h1>
+  <span class="status" id="barStatus"></span>
+  <span class="spacer"></span>
+  <span class="flash" id="barFlash"></span>
+  <button class="btn" id="barCopy">OBS用URLをコピー</button>
+</header>
 <div class="app">
-  <header class="top"><h1>マイクラスキンVTuber</h1><span>試作版</span></header>
   <div class="preview-wrap">
     <div class="preview" id="preview">
       <div class="empty" id="empty">右のパネルからスキン画像を読み込んでください</div>
@@ -617,7 +635,6 @@ const UI_HTML = `
     <h2>動き</h2>
     <div class="row two"><span>モード</span>
       <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">おまかせ</button><button data-v="mouse">お試し</button></div></div>
-    <p class="note" id="helperStatus" style="margin:2px 0 6px"></p>
     <div class="row"><span>マウス感度</span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
     <div class="row"><span>戻る速さ</span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
     <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
@@ -633,6 +650,7 @@ const UI_HTML = `
     <button class="btn" id="copy">OBS用URLをコピー</button>
     <div class="copied" id="copied"></div>
     <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、おまかせモーションで動きます。お試しモードはこのページ上のカーソルを追うだけなので、OBSの中では正面を向いたままになります。</p>
+    <p class="note" id="appNote" style="display:none;margin-top:8px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると補助アプリも終了し、OBSのキャラは動かなくなります。</p>
     <button class="btn sub" id="reset">設定を初期値に戻す</button>
   </aside>
 </div>`;
@@ -648,12 +666,20 @@ function startSettings() {
 
   let cfg = { ...DEFAULTS }, skin = null, dirty = false;
   const showHelper = () => {
-    $("helperStatus").textContent = Helper.connected
-      ? "● 補助アプリと接続中"
-      : "○ 補助アプリとつながっていません。補助アプリを起動してください（それまで設定は保存されません）";
-    $("helperStatus").style.color = Helper.connected ? "var(--accent)" : "#f0a040";
+    const st = $("barStatus");
+    if (!Helper.connected) {
+      st.textContent = "○ 補助アプリとつながっていません（起動するまで設定は保存されません）";
+      st.className = "status warn";
+    } else if (Helper.views > 0) {
+      st.textContent = Helper.views > 1 ? `● OBSとつながっています（${Helper.views}）` : "● OBSとつながっています";
+      st.className = "status ok";
+    } else {
+      st.textContent = "● 起動中　OBSとはまだつながっていません";
+      st.className = "status warn";
+    }
     if (Helper.connected && dirty) save();
   };
+  if (window.mcskinInApp) $("appNote").style.display = "";
 
   // 設定は補助アプリに送って保存してもらう（OBSにもそこから届く）
   function save() {
@@ -705,15 +731,19 @@ function startSettings() {
   preview.addEventListener("pointermove", e => { if (dragging) moveTo(e); });
   preview.addEventListener("pointerup", () => { dragging = false; });
 
-  $("copy").addEventListener("click", () => copyUrl("http://127.0.0.1:39391/view"));
-  async function copyUrl(url) {
+  $("copy").addEventListener("click", () => copyUrl("http://127.0.0.1:39391/view", "copied"));
+  $("barCopy").addEventListener("click", () => copyUrl("http://127.0.0.1:39391/view", "barFlash"));
+  let flashTimer = 0;
+  async function copyUrl(url, where) {
     let ok = false;
     try { await navigator.clipboard.writeText(url); ok = true; } catch (e) {
       const ta = document.createElement("textarea"); ta.value = url; document.body.appendChild(ta); ta.select();
       try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
       ta.remove();
     }
-    $("copied").textContent = ok ? "コピーしました。OBSのブラウザソースに貼り付けてください。" : "コピーできませんでした。";
+    $(where).textContent = ok ? "コピーしました。OBSのブラウザソースのURL欄に貼り付けてください。" : "コピーできませんでした。";
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { $("copied").textContent = ""; $("barFlash").textContent = ""; }, 5000);
   }
 
   $("reset").addEventListener("click", () => {
