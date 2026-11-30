@@ -9,6 +9,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha1"
 	_ "embed"
 	"encoding/base64"
@@ -88,7 +89,7 @@ func newStore() *store {
 	}
 	s := &store{path: filepath.Join(dir, "BlockTuber", "settings.json")}
 	if b, err := os.ReadFile(s.path); err == nil && json.Valid(b) {
-		s.state = b
+		s.state = bytes.TrimSpace(b) // 末尾の改行などがあると、表示ページへ送るときに JSON が壊れるため
 	}
 	return s
 }
