@@ -22,7 +22,8 @@ const CASES = [ // [2層目を立体に, ゆらぎ%, 腕の開き°]
   [false, 50, 7], [true, 100, 25], [true, 0, 25], [false, 100, 0],
 ];
 
-const browser = await chromium.launch();
+// PW_CHANNEL=msedge で、PC に入っている Edge を使う（Playwright のブラウザのダウンロード不要）
+const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
 const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
 await page.addInitScript(() => {
   // 描画に渡る頂点データとパーツの行列を横取りする

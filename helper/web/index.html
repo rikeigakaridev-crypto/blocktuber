@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BlockTuber</title>
+<link rel="icon" href="/favicon.ico">
 <style>
   :root {
     --bg: #17151c; --panel: #211e28; --line: #36313f; --text: #ece9f2; --muted: #a39db0;
@@ -163,7 +164,7 @@ async function normalizeSkin(src) {
 
 /* =====================================================================
    3D表示（WebGL、外部ライブラリなし）
-   座標はマイクラの1ピクセル＝1単位。y が上、キャラの正面は +z（画面手前）、
+   座標はスキン画像の1ピクセル＝1単位。y が上、キャラの正面は +z（画面手前）、
    キャラの右手は -x（画面の左）。
    ===================================================================== */
 const M4 = {
@@ -194,7 +195,8 @@ const FACE_DEFS = {
   right:  { c: [-1, 1, -1], ua: [0, 0, 1],  A: 2, va: [0, -1, 0], B: 1, n: [-1, 0, 0] },
   left:   { c: [1, 1, 1],   ua: [0, 0, -1], A: 2, va: [0, -1, 0], B: 1, n: [1, 0, 0] },
   top:    { c: [-1, 1, -1], ua: [1, 0, 0],  A: 0, va: [0, 0, 1],  B: 2, n: [0, 1, 0] },
-  bottom: { c: [-1, -1, 1], ua: [1, 0, 0],  A: 0, va: [0, 0, -1], B: 2, n: [0, -1, 0] },
+  // 下の面：スキン画像では上端が「後ろ」側（上の面と同じ向き）
+  bottom: { c: [-1, -1, -1], ua: [1, 0, 0], A: 0, va: [0, 0, 1],  B: 2, n: [0, -1, 0] },
 };
 // 角のすき間を埋めるため、端のブロックを隣の面の方向へ伸ばす。
 // u0/u1/v0/v1 = その端で接している面。接している面が他パーツに隠れる面なら伸ばさない。
@@ -202,7 +204,7 @@ const ADJ = {
   front:  { u0: "right", u1: "left" },
   back:   { u0: "left",  u1: "right" },
   top:    { u0: "right", u1: "left", v0: "back",  v1: "front" },
-  bottom: { u0: "right", u1: "left", v0: "front", v1: "back" },
+  bottom: { u0: "right", u1: "left", v0: "back",  v1: "front" },
 };
 
 const add = (p, v, k) => [p[0] + v[0] * k, p[1] + v[1] * k, p[2] + v[2] * k];
@@ -658,7 +660,7 @@ const UI_HTML = `
     <button class="btn sub" id="reset">設定を初期値に戻す</button>
 
     <footer class="about">
-      <p>BlockTuber：マイクラ（Minecraft Java 版）のスキン画像から、配信用の全身キャラを表示するツール</p>
+      <p>BlockTuber：Minecraft Java 版のスキン画像から、配信用の全身キャラを表示するツール</p>
       <p lang="en">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
       <p>Minecraft の公式ツールではありません。Mojang・Microsoft とは関係ありません。</p>
       <p>作者・お問い合わせ：shin_rikei（rikeigakari.shigoto@gmail.com）</p>

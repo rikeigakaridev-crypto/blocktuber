@@ -24,6 +24,8 @@ blocktuber.exe（Go 製、Windows 用、これ1つで動く）
 | `helper/main_other.go` | Windows 以外のテスト用：マウスの代わりに模擬入力を流す |
 | `helper/web/index.html` | 設定ページと表示ページ（3D 表示・動き・UI すべて） |
 | `helper/licenses.txt` | このツールと外部ライブラリのライセンス文 |
+| `helper/cmd/makeicon/` | アイコンを作るプログラム（`icon.png`・`icon.ico`・`rsrc_windows_amd64.syso` を出力） |
+| `helper/rsrc_windows_amd64.syso` | exe に埋め込むアイコン。Go のビルドが自動で取り込む |
 | `tools/overlap-check.mjs` | ちらつき（面の重なり）の回帰テスト |
 
 ## ビルド
@@ -34,6 +36,25 @@ go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=v0.0.0" -o ../d
 ```
 
 Linux / Mac では `go run .` で模擬入力のテスト版が起動します（ブラウザで `http://127.0.0.1:39391/` を開く）。
+
+## アイコン
+
+デザインは `helper/cmd/makeicon/main.go` のドット絵（16×16）です。変えたら次を実行して、出来たファイルをコミットしてください。
+
+```
+cd helper
+go run ./cmd/makeicon
+```
+
+## ちらつきの回帰テスト
+
+3D 表示を変えたら、面の重なりが 0 件であることを確認してください（Playwright を使います）。
+
+```
+cd tools
+npm install --no-save playwright
+PW_CHANNEL=msedge node overlap-check.mjs
+```
 
 ## リリース
 

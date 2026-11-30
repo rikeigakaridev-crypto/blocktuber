@@ -85,11 +85,10 @@ func runWebViewWindow(hInst uintptr) bool {
 	}
 	log.Printf("WebView2 %s", ver)
 
-	icon, _, _ := pLoadIconW.Call(0, idiApp)
 	arrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 	bg, _, _ := pCreateSolidBrush.Call(uintptr(webBgColor[0]) | uintptr(webBgColor[1])<<8 | uintptr(webBgColor[2])<<16) // BGR
 	className := utf16(webWndClass)
-	wc := wndClassEx{lpfnWndProc: syscall.NewCallback(webWndProc), hInstance: hInst, hIcon: icon, hCursor: arrow, hbrBackground: bg, lpszClassName: className, hIconSm: icon}
+	wc := wndClassEx{lpfnWndProc: syscall.NewCallback(webWndProc), hInstance: hInst, hIcon: appIcon(hInst, false), hCursor: arrow, hbrBackground: bg, lpszClassName: className, hIconSm: appIcon(hInst, true)}
 	wc.cbSize = uint32(unsafe.Sizeof(wc))
 	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 

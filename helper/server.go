@@ -43,6 +43,11 @@ var indexHTML []byte
 //go:embed licenses.txt
 var licensesText []byte
 
+// 設定ページのタブのアイコン（cmd/makeicon で作成）
+//
+//go:embed icon.ico
+var iconICO []byte
+
 // バージョン。リリース用のビルドでは -ldflags "-X main.version=v0.1.0" のように埋め込む。
 var version = "開発版"
 
@@ -349,6 +354,9 @@ func (h *hub) handlePage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(indexHTML)
+	case "/favicon.ico":
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Write(iconICO)
 	case "/licenses":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write(licensesText)

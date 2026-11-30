@@ -43,6 +43,7 @@ var (
 	pGetCursorInfo           = user32.NewProc("GetCursorInfo")
 	pGetSystemMetrics        = user32.NewProc("GetSystemMetrics")
 	pLoadIconW               = user32.NewProc("LoadIconW")
+	pLoadImageW              = user32.NewProc("LoadImageW")
 	pLoadCursorW             = user32.NewProc("LoadCursorW")
 	pMessageBoxW             = user32.NewProc("MessageBoxW")
 	pSetProcessDPIAware      = user32.NewProc("SetProcessDPIAware")
@@ -389,6 +390,24 @@ func setupLog() {
 	}
 }
 
+// exe に埋め込んだアイコン（リソース番号 1。cmd/makeicon で作成）。無ければ Windows 標準のアイコン。
+// small が true ならタイトルバー用の小さいサイズ。
+func appIcon(hInst uintptr, small bool) uintptr {
+	w, h := uintptr(0), uintptr(0)
+	if small {
+		w, _, _ = pGetSystemMetrics.Call(49) // SM_CXSMICON
+		h, _, _ = pGetSystemMetrics.Call(50) // SM_CYSMICON
+	} else {
+		w, _, _ = pGetSystemMetrics.Call(11) // SM_CXICON
+		h, _, _ = pGetSystemMetrics.Call(12) // SM_CYICON
+	}
+	if ic, _, _ := pLoadImageW.Call(hInst, 1, 1, w, h, 0); ic != 0 { // IMAGE_ICON
+		return ic
+	}
+	ic, _, _ := pLoadIconW.Call(0, idiApp)
+	return ic
+}
+
 // マウスの移動量を、ゲームが手前にあっても受け取る（キーボードは登録しない）
 func registerRawMouse(hwnd uintptr) bool {
 	dev := rawInputDevice{usagePage: 0x01, usage: 0x02, flags: ridevInputSink, target: hwnd}
@@ -406,10 +425,9 @@ func runSmallWindow(hInst uintptr) {
 	brushWhite, _, _ = pCreateSolidBrush.Call(0xFFFFFF)
 	colorOK, colorNG = 0x2E7D32, 0x1A6FD6 // BGR：緑、オレンジ
 
-	icon, _, _ := pLoadIconW.Call(0, idiApp)
 	arrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 	className := utf16("BlockTuberSmallWnd")
-	wc := wndClassEx{lpfnWndProc: syscall.NewCallback(wndProc), hInstance: hInst, hIcon: icon, hCursor: arrow, hbrBackground: brushWhite, lpszClassName: className, hIconSm: icon}
+	wc := wndClassEx{lpfnWndProc: syscall.NewCallback(wndProc), hInstance: hInst, hIcon: appIcon(hInst, false), hCursor: arrow, hbrBackground: brushWhite, lpszClassName: className, hIconSm: appIcon(hInst, true)}
 	wc.cbSize = uint32(unsafe.Sizeof(wc))
 	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
