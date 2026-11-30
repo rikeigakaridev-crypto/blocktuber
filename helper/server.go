@@ -48,6 +48,15 @@ var licensesText []byte
 //go:embed icon.ico
 var iconICO []byte
 
+// 追加機能のための入り口（公開版では何も登録されない）。別ファイルの init() から設定する。
+var (
+	extJS                []byte                    // /ext.js として配るスクリプト（設定ページ・表示ページが読み込む）
+	extStart             func(h *hub)              // サーバー起動後に1回
+	extCfg               func(cfg json.RawMessage) // 設定が保存されるたび（起動時、保存済みの設定があればそれでも1回）
+	extMessage           func(data []byte)         // 設定ページからの {"t":"x",...}
+	extSettingsConnected func(c *client)           // 設定ページがつながったとき
+)
+
 // バージョン。リリース用のビルドでは -ldflags "-X main.version=v0.1.0" のように埋め込む。
 var version = "開発版"
 
@@ -283,6 +292,10 @@ func (h *hub) readLoop(c *client, r *bufio.Reader) {
 		if c.role != "settings" || op != 0x1 {
 			continue
 		}
+		if extMessage != nil && strings.HasPrefix(string(data), `{"t":"x"`) {
+			extMessage(data)
+			continue
+		}
 		// 設定ページからの更新：{"t":"cfg","cfg":{...},"skin":"..."}
 		var m struct {
 			T    string          `json:"t"`
@@ -295,6 +308,9 @@ func (h *hub) readLoop(c *client, r *bufio.Reader) {
 		state, _ := json.Marshal(map[string]any{"cfg": m.Cfg, "skin": m.Skin})
 		h.store.set(state)
 		h.broadcast(data, "view")
+		if extCfg != nil {
+			extCfg(m.Cfg)
+		}
 	}
 }
 
@@ -340,6 +356,9 @@ func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
 		h.sendStatus(nil)
 	} else {
 		h.sendStatus(c)
+		if extSettingsConnected != nil {
+			extSettingsConnected(c)
+		}
 	}
 	go h.readLoop(c, rw.Reader)
 }
@@ -357,6 +376,10 @@ func (h *hub) handlePage(w http.ResponseWriter, r *http.Request) {
 	case "/favicon.ico":
 		w.Header().Set("Content-Type", "image/x-icon")
 		w.Write(iconICO)
+	case "/ext.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(extJS)
 	case "/licenses":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write(licensesText)
@@ -417,5 +440,18 @@ func startServer(h *hub) error {
 	mux.HandleFunc("/ws", h.handleWS)
 	mux.HandleFunc("/", h.handlePage)
 	go http.Serve(ln, mux)
+	if extStart != nil {
+		extStart(h)
+	}
+	if extCfg != nil {
+		if st := h.store.get(); st != nil {
+			var saved struct {
+				Cfg json.RawMessage `json:"cfg"`
+			}
+			if json.Unmarshal(st, &saved) == nil && len(saved.Cfg) > 0 {
+				extCfg(saved.Cfg)
+			}
+		}
+	}
 	return nil
 }

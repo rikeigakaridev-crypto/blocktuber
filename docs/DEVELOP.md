@@ -12,6 +12,7 @@ blocktuber.exe（Go 製、Windows 用、これ1つで動く）
  │    /view       OBS 用の表示ページ（同じ index.html。パスで切り替え）
  │    /api/state  保存済みの設定（JSON）
  │    /licenses   ライセンス文（licenses.txt を埋め込み）
+ │    /ext.js     追加機能用のスクリプト（公開版では空。server.go の ext* を参照）
  │    /ws?role=view|settings
  └─ 設定を %AppData%\BlockTuber\settings.json に保存し、表示ページへ中継
 ```

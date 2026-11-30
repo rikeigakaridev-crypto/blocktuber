@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BlockTuber</title>
 <link rel="icon" href="/favicon.ico">
+<!-- 追加機能（補助アプリが /ext.js として配る。公開版では空） -->
+<script src="/ext.js"></script>
 <style>
   :root {
     --bg: #17151c; --panel: #211e28; --line: #36313f; --text: #ece9f2; --muted: #a39db0;
@@ -102,6 +104,16 @@ const DEFAULTS = {
   breath: 50,          // ゆらぎの強さ（%）
   smooth: 50,          // なめらかさ（%）
 };
+
+// 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
+//   defaults        設定の初期値に足す項目
+//   settings(ctx)   設定ページの部品を足す（モードのボタンなど）。ctx = { $, modeSeg, panel, getCfg, refresh, Helper }
+//   onRefresh(cfg)  設定が変わるたび（設定ページ）
+//   format(k, v)    スライダーの数値の表示（文字列を返すと置き換え）
+//   onMessage(d)    補助アプリからの {"t":"x",...}
+//   display(ctx)    表示ページ（OBS）の準備。ctx = { rig, host, Helper }
+const EXT = window.BTExt || null;
+if (EXT && EXT.defaults) Object.assign(DEFAULTS, EXT.defaults);
 
 /* =====================================================================
    スキン画像の読み込み（64x32の旧形式は64x64に変換）
@@ -453,6 +465,8 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
+  head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, at}（度。+yaw で画面の右を向く）
+  lastFace: -Infinity,
   views: 0,         // OBS（表示ページ）とのつながりの数。設定ページにだけ届く
   version: "",      // 補助アプリのバージョン
   onchange: null,   // 接続状態が変わったとき
@@ -467,6 +481,13 @@ const Helper = {
     ws.onmessage = e => {
       let d; try { d = JSON.parse(e.data); } catch (err) { return; }
       if (d.t === "cfg") { this.oncfg && this.oncfg(d); return; }
+      if (d.t === "head") {
+        const now = performance.now();
+        this.head = { found: !!d.found, yaw: +d.yaw || 0, pitch: +d.pitch || 0, roll: +d.roll || 0, at: now };
+        if (d.found) this.lastFace = now;
+        return;
+      }
+      if (d.t === "x") { EXT && EXT.onMessage && EXT.onMessage(d); return; }
       if (d.t === "st") { this.views = d.views | 0; if (d.ver) this.version = d.ver; this.onchange && this.onchange(); return; }
       if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
       this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
@@ -558,6 +579,21 @@ class Motion {
         this.target.pitch = this.off.pitch;
         this.target.roll = clamp(-this.off.yaw * 0.12, -maxR, maxR);
       }
+    } else if (c.mode === "ext") {
+      // 外部から届く頭の向きに合わせる。顔が見えなくなったら正面に戻り、しばらく見えなければおまかせ
+      Helper.start();
+      const h = Helper.head, fresh = h && now - h.at < 1000;
+      if (fresh && h.found) {
+        this.nextGlance = 0;
+        const k = (c.extSens ?? 10) / 10, f = c.extFlip ? -1 : 1;
+        this.target.yaw = clamp(h.yaw * k * f, -max, max);
+        this.target.pitch = c.vert ? clamp(h.pitch * k, -maxP, maxP) : 0;
+        this.target.roll = clamp(h.roll * k * f, -maxR, maxR);
+      } else if (fresh && now - Helper.lastFace < c.idleSec * 1000) {
+        this.target = { yaw: 0, pitch: 0, roll: 0 };
+      } else {
+        this.glance(t, max, maxP, maxR);
+      }
     } else {
       this.glance(t, max, maxP, maxR);
     }
@@ -593,6 +629,7 @@ function startDisplay() {
   Helper.oncfg = d => { if (d.skin) rig.set({ ...DEFAULTS, ...d.cfg }, d.skin); };
   Helper.start("view");
   new Motion(rig);
+  if (EXT && EXT.display) EXT.display({ rig, host, Helper });
 }
 
 /* =====================================================================
@@ -641,6 +678,7 @@ const UI_HTML = `
     <h2>動き</h2>
     <div class="row two"><span>モード</span>
       <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">おまかせ</button><button data-v="mouse">お試し</button></div></div>
+    <div id="extPanel"></div>
     <div class="row"><span>マウス感度</span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
     <div class="row"><span>戻る速さ</span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
     <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
@@ -679,6 +717,11 @@ function startSettings() {
   new Motion(rig);
 
   let cfg = { ...DEFAULTS }, skin = null, dirty = false;
+  // 追加機能の部品は、下で操作を受け付ける準備をする前に足す
+  if (EXT && EXT.settings) EXT.settings({
+    $, modeSeg: document.querySelector('.seg[data-key="mode"]'), panel: $("extPanel"),
+    getCfg: () => cfg, refresh: () => refresh(), Helper,
+  });
   const showHelper = () => {
     const st = $("barStatus");
     if (!Helper.connected) {
@@ -707,8 +750,13 @@ function startSettings() {
       const k = n.dataset.key;
       if (n.classList.contains("seg")) n.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === cfg[k]));
       else if (n.type === "checkbox") n.checked = !!cfg[k];
-      else { n.value = cfg[k]; n.nextElementSibling.textContent = k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : cfg[k] + (UNITS[k] || ""); }
+      else {
+        n.value = cfg[k];
+        const ext = EXT && EXT.format ? EXT.format(k, cfg[k]) : null;
+        n.nextElementSibling.textContent = ext != null ? ext : k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : cfg[k] + (UNITS[k] || "");
+      }
     });
+    if (EXT && EXT.onRefresh) EXT.onRefresh(cfg);
     $("empty").style.display = skin ? "none" : "";
     rig.set(cfg, skin);
     if (send !== false) save();
