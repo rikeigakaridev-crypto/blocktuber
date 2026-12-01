@@ -47,7 +47,31 @@
   .preview .hint { position: absolute; right: 10px; top: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
   .preview .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; pointer-events: none; }
   .note { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin: 0; }
-  aside.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-y: auto; max-height: calc(100vh - 92px); }
+  aside.panel { overflow-y: auto; max-height: calc(100vh - 92px); padding-right: 4px; }
+  /* 種類ごとのカード（タイトルを押すと開き閉め。閉じていても今の設定が一行で分かる） */
+  details.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 8px; }
+  details.card > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; user-select: none; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary:hover { background: #2a2632; border-radius: 10px; }
+  .card .ico { font-size: 15px; width: 20px; text-align: center; }
+  .card .ttl { font-weight: 700; font-size: 14px; white-space: nowrap; }
+  .card .sum { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card .chev::before { content: "▸"; display: inline-block; color: var(--muted); transition: transform .15s; }
+  details.card[open] > summary .chev::before { transform: rotate(90deg); }
+  details.card[open] > summary .sum { display: none; }
+  .card .body { padding: 4px 14px 12px; border-top: 1px solid var(--line); }
+  /* カードの中の「細かい調整」 */
+  details.sub { margin: 8px 0 0; border-top: 1px dashed var(--line); }
+  details.sub > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 8px 0 4px; user-select: none; }
+  /* 「？」を押すと説明が出る */
+  .q { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 5px; padding: 0; vertical-align: 1px;
+    border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--muted); font: 600 10.5px/1 system-ui, sans-serif; cursor: pointer; }
+  .q:hover, .q.on { border-color: var(--accent); color: var(--accent); }
+  .helptext { background: #2b2734; border-left: 3px solid var(--accent); border-radius: 6px; padding: 7px 10px; margin: 2px 0 8px;
+    color: var(--text); font-size: 12px; line-height: 1.65; }
+  .line { display: flex; align-items: center; gap: 4px; }
+  .line .file { flex: 1; }
+  .note.saved { text-align: center; margin: 4px 0 0; }
   .panel h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 18px 0 8px; letter-spacing: .04em; }
   .panel h2:first-child { margin-top: 0; }
   .row { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 8px; margin: 7px 0; font-size: 13.5px; }
@@ -73,6 +97,8 @@
   footer.about a { color: var(--muted); }
   label.check { display: flex; gap: 8px; align-items: center; font-size: 13.5px; margin: 7px 0; }
   @media (max-width: 860px) { .app { grid-template-columns: 1fr; } aside.panel { max-height: none; } }
+  /* 画面が広いときは、操作パネルを少し広く */
+  @media (min-width: 1500px) { .app { grid-template-columns: minmax(0, 1fr) 380px; } }
 </style>
 </head>
 <body>
@@ -864,73 +890,103 @@ const UI_HTML = `
     <p class="note">枠は配信画面（16:9）のイメージです。市松模様の部分は、OBSでは透明になります。</p>
   </div>
   <aside class="panel">
-    <h2>スキン</h2>
-    <label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64）</label>
-    <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
-      <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
-    <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
-    <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする</label>
-    <div class="row"><span>立体の厚み</span><input type="range" data-key="thick" min="2" max="15"><output></output></div>
+    <details class="card" data-card="skin">
+      <summary><span class="ico">🧍</span><span class="ttl">スキン</span><span class="sum" id="sum-skin"></span><span class="chev"></span></summary>
+      <div class="body">
+        <div class="line"><label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64）</label><button class="q" data-help="file" title="説明を見る">?</button></div>
+        <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
+          <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
+        <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
+        <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする<button class="q" data-help="layer3d" title="説明を見る">?</button></label>
+        <div class="row"><span>立体の厚み</span><input type="range" data-key="thick" min="2" max="15"><output></output></div>
+      </div>
+    </details>
 
-    <h2>見た目</h2>
-    <div class="row two"><span>影</span>
-      <div class="seg" data-key="shade"><button data-v="flat">フラット</button><button data-v="shaded">立体的</button></div></div>
-    <div class="row two"><span>向き</span>
-      <div class="seg" data-key="facing"><button data-v="left">左向き</button><button data-v="right">右向き</button></div></div>
-    <div class="row"><span>左向きの角度</span><input type="range" data-key="angL" min="0" max="60"><output></output></div>
-    <div class="row"><span>右向きの角度</span><input type="range" data-key="angR" min="0" max="60"><output></output></div>
-    <div class="row"><span>見下ろし角度</span><input type="range" data-key="camPitch" min="0" max="25"><output></output></div>
-    <div class="row"><span>腕の開き</span><input type="range" data-key="armSpread" min="0" max="25"><output></output></div>
+    <details class="card" data-card="pos">
+      <summary><span class="ico">📐</span><span class="ttl">配置</span><span class="sum" id="sum-pos"></span><span class="chev"></span></summary>
+      <div class="body">
+        <div class="row"><span>横の位置<button class="q" data-help="pos" title="説明を見る">?</button></span><input type="range" data-key="x" min="0" max="100"><output></output></div>
+        <div class="row"><span>縦の位置</span><input type="range" data-key="y" min="20" max="140"><output></output></div>
+        <div class="row"><span>大きさ</span><input type="range" data-key="size" min="10" max="120"><output></output></div>
+      </div>
+    </details>
 
-    <h2>配置</h2>
-    <div class="row"><span>横の位置</span><input type="range" data-key="x" min="0" max="100"><output></output></div>
-    <div class="row"><span>縦の位置</span><input type="range" data-key="y" min="20" max="140"><output></output></div>
-    <div class="row"><span>大きさ</span><input type="range" data-key="size" min="10" max="120"><output></output></div>
+    <details class="card" data-card="look">
+      <summary><span class="ico">🎨</span><span class="ttl">見た目</span><span class="sum" id="sum-look"></span><span class="chev"></span></summary>
+      <div class="body">
+        <div class="row two"><span>向き<button class="q" data-help="facing" title="説明を見る">?</button></span>
+          <div class="seg" data-key="facing"><button data-v="left">左向き</button><button data-v="right">右向き</button></div></div>
+        <div class="row"><span>左向きの角度</span><input type="range" data-key="angL" min="0" max="60"><output></output></div>
+        <div class="row"><span>右向きの角度</span><input type="range" data-key="angR" min="0" max="60"><output></output></div>
+        <div class="row two"><span>影</span>
+          <div class="seg" data-key="shade"><button data-v="flat">フラット</button><button data-v="shaded">立体的</button></div></div>
+        <div class="row"><span>見下ろし角度<button class="q" data-help="camPitch" title="説明を見る">?</button></span><input type="range" data-key="camPitch" min="0" max="25"><output></output></div>
+        <div class="row"><span>腕の開き<button class="q" data-help="armSpread" title="説明を見る">?</button></span><input type="range" data-key="armSpread" min="0" max="25"><output></output></div>
+      </div>
+    </details>
 
-    <h2>動き</h2>
-    <div class="row two"><span>モード</span>
-      <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">自動</button></div></div>
-    <div id="extPanel"></div>
-    <div class="row"><span>マウス感度</span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
-    <div class="row"><span>戻る速さ</span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
-    <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
-    <div class="row"><span>自動になるまで</span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
-    <div class="row"><span>頭の回転</span><input type="range" data-key="maxYaw" min="5" max="60"><output></output></div>
-    <div class="row"><span>体の追従</span><input type="range" data-key="follow" min="0" max="80"><output></output></div>
-    <div class="row"><span>ゆらぎ</span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
-    <div class="row"><span>なめらかさ</span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
+    <details class="card" data-card="move">
+      <summary><span class="ico">🖱️</span><span class="ttl">動き</span><span class="sum" id="sum-move"></span><span class="chev"></span></summary>
+      <div class="body">
+        <div class="row two"><span>モード<button class="q" data-help="mode" title="説明を見る">?</button></span>
+          <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">自動</button></div></div>
+        <div id="extPanel"></div>
+        <div class="row"><span>マウス感度<button class="q" data-help="sens" title="説明を見る">?</button></span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
+        <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
+        <details class="sub">
+          <summary>細かい調整</summary>
+          <div class="row"><span>戻る速さ<button class="q" data-help="ret" title="説明を見る">?</button></span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
+          <div class="row"><span>自動になるまで<button class="q" data-help="idleSec" title="説明を見る">?</button></span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
+          <div class="row"><span>頭の回転<button class="q" data-help="maxYaw" title="説明を見る">?</button></span><input type="range" data-key="maxYaw" min="5" max="60"><output></output></div>
+          <div class="row"><span>体の追従<button class="q" data-help="follow" title="説明を見る">?</button></span><input type="range" data-key="follow" min="0" max="80"><output></output></div>
+          <div class="row"><span>ゆらぎ<button class="q" data-help="breath" title="説明を見る">?</button></span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
+          <div class="row"><span>なめらかさ<button class="q" data-help="smooth" title="説明を見る">?</button></span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
+        </details>
+      </div>
+    </details>
 
-    <h2>ふわふわ・寝落ち</h2>
-    <div class="row"><span>ふわふわの強さ</span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
-    <label class="check"><input type="checkbox" data-key="fuwaBob">体全体がゆっくり上下</label>
-    <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
-    <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード（しばらくマウスを動かさないと眠る）</label>
-    <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
-    <p class="note" style="margin:0 0 6px">寝落ちモードはマウス連動のときに使います（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。</p>
+    <details class="card" data-card="fuwa">
+      <summary><span class="ico">☁️</span><span class="ttl">ふわふわ・寝落ち</span><span class="sum" id="sum-fuwa"></span><span class="chev"></span></summary>
+      <div class="body">
+        <div class="row"><span>ふわふわの強さ<button class="q" data-help="fuwa" title="説明を見る">?</button></span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
+        <label class="check"><input type="checkbox" data-key="fuwaBob">体全体がゆっくり上下</label>
+        <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
+        <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード<button class="q" data-help="sleep" title="説明を見る">?</button></label>
+        <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
+      </div>
+    </details>
 
-    <h2>まばたき</h2>
-    <label class="check"><input type="checkbox" data-key="blink">自動でまばたきする</label>
-    <div class="row"><span>まばたきの間隔</span><input type="range" data-key="blinkEvery" min="2" max="10"><output></output></div>
-    <p class="note" style="margin:8px 0 4px">顔を拡大した図で、眉毛と目のマスを塗ってください</p>
-    <div class="seg" data-key="faceTool"><button data-v="brow">眉毛</button><button data-v="eye">目</button><button data-v="erase">消す</button></div>
-    <div class="seg" data-key="faceTool" style="margin-top:4px"><button data-v="skin">肌の色を選ぶ</button><button data-v="skinLow">下の肌の色を選ぶ</button></div>
-    <canvas id="faceCanvas" width="192" height="192" style="display:block;margin:8px auto;cursor:crosshair;touch-action:none;border:1px solid var(--line)"></canvas>
-    <div class="row two"><span>肌の色</span><span class="swatch"><i id="faceSw"></i><span id="faceSwText" class="note"></span></span></div>
-    <div class="row two"><span>下の肌の色</span><span class="swatch"><i id="faceSwLow"></i><span id="faceSwLowText" class="note"></span></span></div>
-    <p class="note" style="margin:8px 0 4px">閉じ方</p>
-    <div class="seg" data-key="blinkStyle"><button data-v="down">眉毛が下まで下りる</button><button data-v="meet">上下から閉じる</button></div>
-    <div id="faceMeet"><div class="row"><span>下から上がる段</span><input type="range" data-key="lidRows" min="1" max="3"><output></output></div></div>
-    <p class="note"><b style="color:#ffd23f">眉毛</b>と<b style="color:#3fd8ff">目</b>のマスを塗ると、まばたきするようになります。目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。「上下から閉じる」では、同時に目の下から肌が上がってきます。肌の色は、「選ぶ」ボタンを押してから顔のマスをクリックして決めます（選ばないと、肌の色は一番多い色、下の肌の色は肌の色と同じ）。中央の線の左右で、別々の目として扱います。</p>
-    <button class="btn sub" id="faceTest">まばたきを試す</button>
-    <button class="btn sub" id="faceClear">眉毛・目の指定を消す</button>
+    <details class="card" data-card="blink">
+      <summary><span class="ico">👁️</span><span class="ttl">まばたき</span><span class="sum" id="sum-blink"></span><span class="chev"></span></summary>
+      <div class="body">
+        <label class="check"><input type="checkbox" data-key="blink">自動でまばたきする</label>
+        <div class="row"><span>まばたきの間隔</span><input type="range" data-key="blinkEvery" min="2" max="10"><output></output></div>
+        <p class="note" style="margin:8px 0 4px">顔の<b style="color:#ffd23f">眉毛</b>と<b style="color:#3fd8ff">目</b>のマスを塗ると、まばたきします<button class="q" data-help="blink" title="説明を見る">?</button></p>
+        <div class="seg" data-key="faceTool"><button data-v="brow">眉毛</button><button data-v="eye">目</button><button data-v="erase">消す</button></div>
+        <div class="seg" data-key="faceTool" style="margin-top:4px"><button data-v="skin">肌の色を選ぶ</button><button data-v="skinLow">下の肌の色を選ぶ</button></div>
+        <canvas id="faceCanvas" width="192" height="192" style="display:block;margin:8px auto;cursor:crosshair;touch-action:none;border:1px solid var(--line)"></canvas>
+        <div class="row two"><span>肌の色</span><span class="swatch"><i id="faceSw"></i><span id="faceSwText" class="note"></span></span></div>
+        <div class="row two"><span>下の肌の色</span><span class="swatch"><i id="faceSwLow"></i><span id="faceSwLowText" class="note"></span></span></div>
+        <div class="row two"><span>閉じ方<button class="q" data-help="blinkStyle" title="説明を見る">?</button></span>
+          <div class="seg" data-key="blinkStyle"><button data-v="down">眉毛が下りる</button><button data-v="meet">上下から</button></div></div>
+        <div id="faceMeet"><div class="row"><span>下から上がる段</span><input type="range" data-key="lidRows" min="1" max="3"><output></output></div></div>
+        <button class="btn sub" id="faceTest">まばたきを試す</button>
+        <button class="btn sub" id="faceClear">眉毛・目の指定を消す</button>
+      </div>
+    </details>
 
-    <h2>OBSに載せる</h2>
-    <p class="note">OBSで「ソースを追加 → ブラウザ」を選び、URL欄に次のURLを貼り付けます。幅1920・高さ1080がおすすめです。</p>
-    <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
-    <button class="btn" id="copy">OBS用URLをコピー</button>
-    <div class="copied" id="copied"></div>
-    <p class="note">ここで変えた設定は自動で保存され、OBSにすぐ反映されます。マウスが止まっているときは、自動の動き（ときどき見回す）になります。</p>
-    <p class="note" id="appNote" style="display:none;margin-top:8px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると補助アプリも終了し、OBSのキャラは動かなくなります。</p>
+    <details class="card" data-card="obs">
+      <summary><span class="ico">📺</span><span class="ttl">OBSに載せる</span><span class="sum" id="sum-obs"></span><span class="chev"></span></summary>
+      <div class="body">
+        <p class="note">OBSの「ブラウザ」ソースのURL欄に貼り付けます<button class="q" data-help="obs" title="説明を見る">?</button></p>
+        <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
+        <button class="btn" id="copy">OBS用URLをコピー</button>
+        <div class="copied" id="copied"></div>
+        <p class="note" id="appNote" style="display:none;margin-top:4px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると、OBSのキャラは動かなくなります。</p>
+      </div>
+    </details>
+
+    <p class="note saved">設定は自動で保存され、OBSにすぐ反映されます。</p>
     <button class="btn sub" id="reset">設定を初期値に戻す</button>
 
     <footer class="about">
@@ -971,6 +1027,7 @@ function startSettings() {
       st.className = "status warn";
     }
     $("ver").textContent = Helper.version;
+    updateSummaries();
     if (Helper.connected && dirty) save();
   };
   if (window.blocktuberInApp) $("appNote").style.display = "";
@@ -979,6 +1036,20 @@ function startSettings() {
   function save() {
     if (!skin) return;
     dirty = !Helper.send({ t: "cfg", cfg, skin });
+  }
+
+  // 閉じたカードのタイトルの横に出す、今の設定の一行
+  function updateSummaries() {
+    const put = (id, t) => { const n = $(id); if (n) n.textContent = t; };
+    put("sum-skin", skin ? `${cfg.arm === "slim" ? "スリム" : "デフォルト"}・2層目${cfg.overlay ? (cfg.layer3d ? "立体" : "あり") : "なし"}` : "未読み込み");
+    put("sum-pos", `横${cfg.x}% 縦${cfg.y}% 大きさ${cfg.size}%`);
+    put("sum-look", `${cfg.facing === "right" ? "右" : "左"}向き ${cfg.facing === "right" ? cfg.angR : cfg.angL}°`);
+    const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
+    put("sum-move", modeBtn ? modeBtn.textContent : "");
+    const fw = cfg.fuwa > 0 && (cfg.fuwaBob || cfg.fuwaArm) ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
+    put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
+    put("sum-blink", !(cfg.faceEye || []).length ? "眉毛・目が未設定" : cfg.blink ? `${cfg.blinkEvery}秒ごと` : "自動まばたきなし");
+    put("sum-obs", Helper.views > 0 ? "● つながっています" : "まだつながっていません");
   }
 
   // まばたきの拡大図を描く
@@ -1019,6 +1090,7 @@ function startSettings() {
       }
     });
     drawFace();
+    updateSummaries();
     if (EXT && EXT.onRefresh) EXT.onRefresh(cfg);
     $("empty").style.display = skin ? "none" : "";
     rig.set(cfg, skin);
@@ -1071,6 +1143,54 @@ function startSettings() {
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => { $("copied").textContent = ""; $("barFlash").textContent = ""; }, 5000);
   }
+
+  // ---- 「？」の説明 ----
+  const HELP = {
+    file: "Minecraft Java 版のスキン画像（64×64 の PNG）を選びます。古い 64×32 の画像も使えます。腕の太さ（デフォルト／スリム）は自動で判定します。",
+    layer3d: "帽子や上着（2層目）を、ピクセルごとに厚みのあるブロックにします（3D 風）。厚みは下の「立体の厚み」で変えられます。",
+    pos: "プレビューをクリック・ドラッグしても、足元の位置を動かせます。位置と大きさは、配信画面の幅・高さに対する割合です。",
+    facing: "キャラの体をどちらに向けるかと、その角度です。左向き・右向きそれぞれの角度を覚えておけます。",
+    camPitch: "キャラを少し上から見下ろす角度です。0° で真横から見た形になります。",
+    armSpread: "腕を体から少し開きます。0° だと直立して少し不自然に見えます。",
+    mode: "マウス連動：マウスを動かした方向に顔を向け、止まると正面に戻ります。メニュー画面などでカーソルが見えているときは、カーソルの方を向きます。マウスが止まって「自動になるまで」の秒数がたつと、自動の動きになります。\n自動：マウスを使わず、ときどき見回すように動きます。",
+    sens: "マウスを動かしたときに、どれだけ大きく顔を向けるかです。",
+    ret: "マウスを止めたあと、顔が正面に戻る速さです。",
+    idleSec: "マウス連動で、マウスが止まってから自動の動き（ときどき見回す）に切り替わるまでの秒数です。",
+    maxYaw: "顔を向ける角度の最大です。",
+    follow: "顔の向きに、体がどれだけついていくかです。0% だと体は動きません。",
+    breath: "呼吸のような、頭と胴体の小さな揺れの強さです。",
+    smooth: "動きのなめらかさです。大きいほどゆっくり滑らかに、小さいほどきびきび動きます。",
+    fuwa: "体全体の上下と腕の揺れの大きさです。0% で止まります。",
+    sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
+    blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
+    blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",
+    obs: "OBSで「ソースを追加 → ブラウザ」を選び、URL欄に下のURLを貼り付けます。幅1920・高さ1080がおすすめです。背景は透明なので、ゲーム画面の上に重ねられます。",
+  };
+  document.querySelector("aside.panel").addEventListener("click", e => {
+    const q = e.target.closest(".q");
+    if (!q) return;
+    e.preventDefault(); e.stopPropagation();   // ラベルの中の「？」を押しても、チェックが切り替わらないように
+    const host = q.closest(".row, label.check, .line, p") || q.parentElement;
+    const next = host.nextElementSibling;
+    if (next && next.classList.contains("helptext")) { next.remove(); q.classList.remove("on"); return; }
+    const box = document.createElement("div");
+    box.className = "helptext";
+    box.textContent = HELP[q.dataset.help] || "";
+    box.style.whiteSpace = "pre-line";
+    host.after(box);
+    q.classList.add("on");
+  });
+
+  // ---- カードの開き閉め（覚えておく。最初はスキンと配置だけ開く） ----
+  let cardOpen = { skin: true, pos: true };
+  try { cardOpen = { ...cardOpen, ...JSON.parse(localStorage.getItem("bt.cards") || "{}") }; } catch (e) {}
+  document.querySelectorAll("details.card").forEach(d => {
+    d.open = !!cardOpen[d.dataset.card];
+    d.addEventListener("toggle", () => {
+      cardOpen[d.dataset.card] = d.open;
+      try { localStorage.setItem("bt.cards", JSON.stringify(cardOpen)); } catch (e) {}
+    });
+  });
 
   // ---- まばたき：顔の拡大図で眉毛・目・肌の色を指定する ----
   const face = new Face.Anim(rig, () => cfg);
