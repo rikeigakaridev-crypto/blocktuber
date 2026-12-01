@@ -115,6 +115,11 @@ const DEFAULTS = {
   faceEye: [],         // 目のマス（まばたきで閉じる範囲。一番下の段が「目の下」）
   faceSkin: "",        // 肌の色（#rrggbb。空なら眉毛・目以外で一番多い色）
   faceSkinLow: "",     // 下から上がってくる肌の色（空なら肌の色と同じ）
+  fuwa: 50,            // ふわふわの強さ（%）
+  fuwaBob: true,       // 体全体がゆっくり上下
+  fuwaArm: true,       // 腕がふんわり揺れる
+  sleep: true,         // 寝落ちモード：しばらくマウスを動かさないと眠る（マウス連動・外部入力のモードだけ）
+  sleepSec: 60,        // 寝るまでの時間（秒）
 };
 
 // 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
@@ -375,10 +380,11 @@ class SkinRig {
     const px = this.pixels, alphaAt = (x, y) => px[(y * 64 + x) * 4 + 3];
     const T = (c.thick || 3) / 10;
     // [サイズ, 1層目uv, 2層目uv, 2層目のふくらみ, 立体化しない面（他パーツに接する面）]
+    // ふくらみは隣同士で変える。足は胴体（0.27）より小さく（0.20／0.21）して、腰の横で足と胴体の側面の間に 0.03 以上のすき間を作る
     const defs = {
-      legR: [[4, 12, 4], [0, 16], [0, 32], 0.25, ["left", "top"]],
+      legR: [[4, 12, 4], [0, 16], [0, 32], 0.20, ["left", "top"]],
       // 2層目のふくらみは隣同士で少しずつ変え、同じ平面に重ならないようにする
-      legL: [[4, 12, 4], [16, 48], [0, 48], 0.26, ["right", "top"]],
+      legL: [[4, 12, 4], [16, 48], [0, 48], 0.21, ["right", "top"]],
       body: [[8, 12, 4], [16, 16], [16, 32], 0.27, ["top", "bottom"]],
       armR: [[aw, 12, 4], [40, 16], [40, 32], 0.25, []],
       armL: [[aw, 12, 4], [32, 48], [48, 48], 0.25, []],
@@ -438,7 +444,8 @@ class SkinRig {
     const PV = M4.mul(P, M4.t(0, -16, -D));
 
     const aw = c.arm === "slim" ? 3 : 4;
-    const root = M4.mul(M4.rx(c.camPitch), M4.ry(this.facingDeg));
+    // 体全体の上下（ふわふわ・起きたときの跳ね）は、キャラの上方向へ動かす
+    const root = M4.chain(M4.rx(c.camPitch), M4.ry(this.facingDeg), M4.t(0, p.up || 0, 0));
     // 呼吸：腰の位置は固定したまま、胴体を腰から上へわずかに伸ばす（上半身と下半身の間にすき間ができないように）
     const upper = M4.chain(root, M4.t(0, 12, 0), M4.ry(p.bodyYaw));
     const chest = 12 * p.lift;
@@ -446,13 +453,20 @@ class SkinRig {
     const g = 0.02;
     // 腕と足は揺れると胴体の前後の面と重なるので、前後の厚みをわずかに薄くして常に胴体が手前に来るようにする
     const armDepth = M4.s(1, 1, 0.99);
+    // 足は腕よりさらにわずかに薄くする（0.97）。腕と足の前後の面が同じ平面に並ぶと、腕の下端と足の上端の角で重なり、
+    // また体が少しだけ（1° 未満）回ったとき、腰の外側の角で足と胴体の前後の面が触れてちらつくため
+    const legDepth = M4.s(1, 1, 0.97);
+    // 腕の前後の揺れがほんの少し（1° 未満）だと、前後の面が胴体の面とほぼ平行のまま交差してちらつく。
+    // 1° 未満はちょうど 0° にして、面どうしのすき間を保つ
+    const sw = a => (Math.abs(a || 0) < 1 ? 0 : a);
     const mats = {
-      legR: M4.chain(root, M4.t(-2 - g / 4, 6 - g, 0), armDepth),
-      legL: M4.chain(root, M4.t(2 + g / 4, 6 - g, 0), armDepth),
+      legR: M4.chain(root, M4.t(-2 - g / 4, 6 - g, 0), legDepth),
+      legL: M4.chain(root, M4.t(2 + g / 4, 6 - g, 0), legDepth),
       body: M4.chain(upper, M4.s(0.995, 1 + p.lift, 1), M4.t(0, 6, 0)),   // 頭と同じ幅なので、側面が重ならないようわずかに細く
-      armR: M4.chain(upper, M4.t(-(4 + aw / 2 + g), 10 + chest, 0), M4.rz(-p.arm), M4.t(0, -4, 0), armDepth),
-      armL: M4.chain(upper, M4.t(4 + aw / 2 + g, 10 + chest, 0), M4.rz(p.arm), M4.t(0, -4, 0), armDepth),
-      head: M4.chain(upper, M4.t(0, 12 + chest + g, 0), M4.ry(p.yaw - p.bodyYaw), M4.rx(-p.pitch), M4.rz(-p.roll), M4.t(0, 4, 0)),
+      // 腕は肩を中心に、横へ開く（armZ：+ で外へ）と前後に揺れる（armSw：+ で前）
+      armR: M4.chain(upper, M4.t(-(4 + aw / 2 + g), 10 + chest, 0), M4.rz(-(p.arm + (p.armZR || 0))), M4.rx(-sw(p.armSwR)), M4.t(0, -4, 0), armDepth),
+      armL: M4.chain(upper, M4.t(4 + aw / 2 + g, 10 + chest, 0), M4.rz(p.arm + (p.armZL || 0)), M4.rx(-sw(p.armSwL)), M4.t(0, -4, 0), armDepth),
+      head: M4.chain(upper, M4.t(0, 12 + chest + g, 0), M4.ry(p.yaw - p.bodyYaw), M4.rx(-p.pitch), M4.rz(-p.roll), M4.t(0, 4, 0), M4.s(1.01, 1, 1)),   // 頭は横幅を 1% 広げ、胴体の側面とのすき間を 0.06 にする（首の横でちらつかないように）
     };
 
     const L = this.loc;
@@ -538,6 +552,7 @@ class Motion {
     this.nextGlance = 0;
     this.off = { yaw: 0, pitch: 0 };   // マウス連動：動かした分の頭のずれ
     this.last = performance.now();
+    Motion.last = this;   // まばたき（寝ている間は目を閉じる）と、動作確認（重なりチェック）用
     const loop = now => { this.step(now); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   }
@@ -606,20 +621,95 @@ class Motion {
       this.glance(t, max, maxP, maxR);
     }
 
+    // 寝落ち：寝ている間は、頭を正面に戻してから、こくりこくりさせる（extra で足す）
+    if (this.sleepLevel(now, dt, c) > 0.01) this.target = { yaw: 0, pitch: 0, roll: 0 };
+
     const speed = 14 - (c.smooth / 100) * 12;      // なめらかさ 0% → 14, 100% → 2
     const k = 1 - Math.exp(-speed * dt);
     for (const key of ["yaw", "pitch", "roll"]) this.cur[key] += (this.target[key] - this.cur[key]) * k;
 
     const amp = c.breath / 100;
     const s = Math.sin(t * 2 * Math.PI / 3.6);
+    const x = this.extra(now, c);
     this.rig.pose({
       yaw: this.cur.yaw,
-      pitch: this.cur.pitch + s * 1.5 * amp,
-      roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp,   // ゆっくりした首の揺れ
+      pitch: this.cur.pitch + s * 1.5 * amp + x.pitch,
+      roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp + x.roll,   // ゆっくりした首の揺れ
       bodyYaw: this.cur.yaw * c.follow / 100,
       lift: (s + 1) * 0.013 * amp,   // 胴体の伸び（割合）
       arm: Math.max(0.5, c.armSpread + (s + 1) * 1.6 * amp),   // 完全に真下だと腕と胴体の面が平行に重なるので、最低0.5度は開く
+      up: x.up, armSwR: x.armSwR, armSwL: x.armSwL, armZR: x.armZR, armZL: x.armZL,
     });
+  }
+
+  // ふわふわ（体全体の上下・腕の揺れ）と、寝落ち（首のこくり・Zzz・起きたときの跳ね）
+  extra(now, c) {
+    const t = now / 1000, F = (c.fuwa ?? 50) / 100, e = this.exState(now);
+    const out = { up: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0 };
+    if (c.fuwaBob !== false) out.up += (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 0.8 * F;
+    if (c.fuwaArm !== false) {
+      const a = Math.sin(t * 2 * Math.PI / 2.4 + 0.8) * 8 * F, o = (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 2.5 * F;
+      out.armSwR += a; out.armSwL -= a; out.armZR += o; out.armZL += o;
+    }
+    // 寝落ち：首がこくりこくり（ゆっくり下がって、ときどきカクッと戻る）、少し首をかしげ、腕の力が抜ける
+    const sl = e.sleep;
+    if (sl > 0.001) {
+      const ph = (t % 3.4) / 3.4, nod = ph < 0.85 ? ph / 0.85 : 1 - (ph - 0.85) / 0.15;
+      out.pitch -= (10 + nod * 10) * sl;
+      out.roll += 6 * sl;
+      out.armZR *= 1 - 0.7 * sl; out.armZL *= 1 - 0.7 * sl;
+    }
+    // 起きた瞬間はハッと小さく跳ねる
+    const wk = (now - e.wakeAt) / 350;
+    if (wk >= 0 && wk < 1) { const h = Math.sin(Math.PI * wk); out.up += h * 1.8; out.armZR += 14 * h; out.armZL += 14 * h; }
+    this.showZzz(sl > 0.6 && c.sleep !== false);
+    return out;
+  }
+
+  exState(now) {
+    return this.ex || (this.ex = { sleep: 0, lastActive: now, wakeAt: -1e9 });
+  }
+
+  // 寝落ちの度合い（0 = 起きている、1 = 寝ている）。マウス連動・外部入力のモードで、
+  // マウスを動かさない（外部入力では顔が見えない）時間が続くと眠る
+  sleepLevel(now, dt, c) {
+    const e = this.exState(now), h = Helper.head;
+    let active = Helper.lastMove;
+    if (c.mode === "ext" && h && h.found && now - h.at < 1000) active = now;
+    e.lastActive = Math.max(e.lastActive, active);
+    const can = c.sleep !== false && Helper.connected && (c.mode === "helper" || c.mode === "ext");
+    const want = can && now - e.lastActive > (c.sleepSec || 60) * 1000;
+    if (!want && e.sleep > 0.7) e.wakeAt = now;                          // ハッと起きる
+    e.sleep = want ? e.sleep + (1 - e.sleep) * (1 - Math.exp(-0.8 * dt)) : (e.sleep > 0.7 ? 0 : e.sleep * Math.exp(-6 * dt));
+    return e.sleep;
+  }
+
+  // 頭の上に「Zzz」を出す（キャラの大きさに合わせる）
+  showZzz(on) {
+    if (!this.zzz) {
+      if (!document.getElementById("zzzStyle")) {
+        const st = document.createElement("style"); st.id = "zzzStyle";
+        st.textContent = `.zzz{position:absolute;pointer-events:none;font:900 1em/1 system-ui,sans-serif;color:#fff;
+          text-shadow:0 0 .12em #2a2140,0 0 .12em #2a2140,0 0 .2em #2a2140;transition:opacity .6s;white-space:nowrap}
+          .zzz span{position:absolute;left:0;bottom:0;opacity:0;animation:zzzUp 2.4s infinite ease-out}
+          .zzz span:nth-child(2){animation-delay:.8s;font-size:.8em}.zzz span:nth-child(3){animation-delay:1.6s;font-size:.65em}
+          @keyframes zzzUp{0%{opacity:0;transform:translate(0,0)}15%{opacity:1}100%{opacity:0;transform:translate(1.4em,-2.6em)}}`;
+        document.head.appendChild(st);
+      }
+      this.zzz = document.createElement("div");
+      this.zzz.className = "zzz";
+      this.zzz.innerHTML = "<span>Z</span><span>z</span><span>z</span>";
+      this.zzz.style.opacity = "0";
+      this.rig.host.appendChild(this.zzz);
+    }
+    const z = this.zzz;
+    z.style.opacity = on ? "1" : "0";
+    if (!on) return;
+    const r = this.rig.host.getBoundingClientRect(), c = this.rig.cfg;
+    const u = r.height * c.size / 100 / 32;   // スキンの 1 ピクセルの大きさ（画面上）
+    z.style.fontSize = Math.max(10, u * 5) + "px";
+    z.style.left = (r.width * c.x / 100 + u * 5) + "px";   // 頭の右上あたりから浮かび上がる
+    z.style.top = (r.height * c.y / 100 - u * 29) + "px";
   }
 }
 
@@ -719,6 +809,7 @@ const Face = (() => {
         if (Math.random() < 0.15) this.blinks.push(now + 260);
         this.next = now + (cfg.blinkEvery || 4) * 1000 * (0.5 + Math.random());
       }
+      if (ready && typeof Motion !== "undefined" && Motion.last && Motion.last.ex && Motion.last.ex.sleep > 0.5) close = [1, 1];   // 寝ている
       if (ready && this.blinks.length) {
         const v = Math.max(...this.blinks.map(b => curve(now - b)));
         close = [Math.max(close[0], v), Math.max(close[1], v)];
@@ -809,6 +900,14 @@ const UI_HTML = `
     <div class="row"><span>ゆらぎ</span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
     <div class="row"><span>なめらかさ</span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
 
+    <h2>ふわふわ・寝落ち</h2>
+    <div class="row"><span>ふわふわの強さ</span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
+    <label class="check"><input type="checkbox" data-key="fuwaBob">体全体がゆっくり上下</label>
+    <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
+    <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード（しばらくマウスを動かさないと眠る）</label>
+    <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
+    <p class="note" style="margin:0 0 6px">寝落ちモードはマウス連動のときに使います（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。</p>
+
     <h2>まばたき</h2>
     <label class="check"><input type="checkbox" data-key="blink">自動でまばたきする</label>
     <div class="row"><span>まばたきの間隔</span><input type="range" data-key="blinkEvery" min="2" max="10"><output></output></div>
@@ -844,7 +943,7 @@ const UI_HTML = `
   </aside>
 </div>`;
 
-const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段" };
+const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段", fuwa: "%", sleepSec: "秒" };
 
 function startSettings() {
   document.body.insertAdjacentHTML("beforeend", UI_HTML);
