@@ -133,7 +133,7 @@ for (const [layer3d, breath, spread] of CASES) {
 const hasExtra = await page.evaluate(() => typeof Motion !== "undefined" && typeof Motion.prototype.extra === "function");
 if (hasExtra) {
   for (const [name, layer3d, frames] of ACTIONS) {
-    await setup(layer3d, 50, 7, { fuwa: 100, fuwaBob: true, fuwaArm: true, sleep: true });
+    await setup(layer3d, 50, 7, { fuwa: 100, fuwaArm: true, sleep: true });
     let bad = 0; const ex = new Set();
     for (let f = 0; f < frames; f++) {
       const r = await page.evaluate(async ([name, f, frames]) => {

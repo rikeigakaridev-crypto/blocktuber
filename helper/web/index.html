@@ -120,8 +120,8 @@ const DEFAULTS = {
   angR: 20,            // 右向きの角度
   camPitch: 8,         // 見下ろし角度
   x: 12,               // 足元の位置（画面幅に対する%）
-  y: 97,               // 足元の位置（画面高さに対する%）
-  size: 55,            // キャラの高さ（画面高さに対する%）
+  y: 110,              // 足元の位置（画面高さに対する%）
+  size: 70,            // キャラの高さ（画面高さに対する%）
   mode: "helper",      // helper（マウス連動）| auto（自動）。以前の mouse（お試し）は廃止（自動として動く）
   sens: 10,            // マウス感度（0.1倍単位）
   ret: 50,             // 正面に戻る速さ（%）
@@ -134,7 +134,7 @@ const DEFAULTS = {
   smooth: 50,          // なめらかさ（%）
   blink: true,         // 自動でまばたきする（目のマスを塗ったときだけ）
   blinkEvery: 4,       // まばたきの間隔の目安（秒）
-  blinkStyle: "down",  // down（眉毛が目の一番下まで下りる）| meet（上下から閉じる）
+  blinkStyle: "meet",  // down（眉毛が目の一番下まで下りる）| meet（上下から閉じる）
   lidRows: 1,          // 上下から閉じるとき、目の下から上がってくる段数
   faceTool: "brow",    // 設定画面で塗るもの
   faceBrow: [],        // 眉毛のマス（顔の正面 8×8 の番号 = 行×8＋列）
@@ -142,7 +142,6 @@ const DEFAULTS = {
   faceSkin: "",        // 肌の色（#rrggbb。空なら眉毛・目以外で一番多い色）
   faceSkinLow: "",     // 下から上がってくる肌の色（空なら肌の色と同じ）
   fuwa: 50,            // ふわふわの強さ（%）
-  fuwaBob: true,       // 体全体がゆっくり上下
   fuwaArm: true,       // 腕がふんわり揺れる
   sleep: true,         // 寝落ちモード：しばらくマウスを動かさないと眠る（マウス連動・外部入力のモードだけ）
   sleepSec: 60,        // 寝るまでの時間（秒）
@@ -672,7 +671,6 @@ class Motion {
   extra(now, c) {
     const t = now / 1000, F = (c.fuwa ?? 50) / 100, e = this.exState(now);
     const out = { up: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0 };
-    if (c.fuwaBob !== false) out.up += (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 0.8 * F;
     if (c.fuwaArm !== false) {
       const a = Math.sin(t * 2 * Math.PI / 2.4 + 0.8) * 8 * F, o = (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 2.5 * F;
       out.armSwR += a; out.armSwL -= a; out.armZR += o; out.armZL += o;
@@ -949,7 +947,6 @@ const UI_HTML = `
       <summary><span class="ico">☁️</span><span class="ttl">ふわふわ・寝落ち</span><span class="sum" id="sum-fuwa"></span><span class="chev"></span></summary>
       <div class="body">
         <div class="row"><span>ふわふわの強さ<button class="q" data-help="fuwa" title="説明を見る">?</button></span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
-        <label class="check"><input type="checkbox" data-key="fuwaBob">体全体がゆっくり上下</label>
         <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
         <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード<button class="q" data-help="sleep" title="説明を見る">?</button></label>
         <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
@@ -1046,7 +1043,7 @@ function startSettings() {
     put("sum-look", `${cfg.facing === "right" ? "右" : "左"}向き ${cfg.facing === "right" ? cfg.angR : cfg.angL}°`);
     const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
     put("sum-move", modeBtn ? modeBtn.textContent : "");
-    const fw = cfg.fuwa > 0 && (cfg.fuwaBob || cfg.fuwaArm) ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
+    const fw = cfg.fuwa > 0 && cfg.fuwaArm ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
     put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
     put("sum-blink", !(cfg.faceEye || []).length ? "眉毛・目が未設定" : cfg.blink ? `${cfg.blinkEvery}秒ごと` : "自動まばたきなし");
     put("sum-obs", Helper.views > 0 ? "● つながっています" : "まだつながっていません");
@@ -1160,7 +1157,7 @@ function startSettings() {
     follow: "顔の向きに、体がどれだけついていくかです。0% だと体は動きません。",
     breath: "呼吸のような、頭と胴体の小さな揺れの強さです。",
     smooth: "動きのなめらかさです。大きいほどゆっくり滑らかに、小さいほどきびきび動きます。",
-    fuwa: "体全体の上下と腕の揺れの大きさです。0% で止まります。",
+    fuwa: "腕の揺れの大きさです。0% で止まります。",
     sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
     blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
     blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",
