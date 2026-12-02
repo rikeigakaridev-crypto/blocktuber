@@ -1,6 +1,6 @@
 # BlockTuber
 
-**Minecraft Java 版のスキン画像1枚から、配信画面で VTuber のように動く全身キャラを表示するツール**です。
+**Minecraft のスキン画像1枚から、配信画面で V のように動く全身キャラを表示するツール**です。
 OBS の「ブラウザ」ソースで配信画面に載せます。Windows 10 / 11 用です。
 
 <p align="center"><img src="docs/images/demo.webp" alt="ゲーム画面の左側で、マウスの動きに合わせてキャラが顔を向けている様子" width="800"></p>
