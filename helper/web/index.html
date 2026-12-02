@@ -137,7 +137,8 @@ const DEFAULTS = {
   blinkStyle: "meet",  // down（眉毛が目の一番下まで下りる）| meet（上下から閉じる）
   lidRows: 1,          // 上下から閉じるとき、目の下から上がってくる段数
   faceTool: "brow",    // 設定画面で塗るもの
-  faceBrow: [],        // 眉毛のマス（顔の正面 8×8 の番号 = 行×8＋列）
+  faceN: 8,            // faceBrow・faceEye の番号が、顔を何×何のマスに分けたものか（64×64 のスキンは 8、128×128 は 16）
+  faceBrow: [],        // 眉毛のマス（顔の正面 N×N の番号 = 行×N＋列）
   faceEye: [],         // 目のマス（まばたきで閉じる範囲。一番下の段が「目の下」）
   faceSkin: "",        // 肌の色（#rrggbb。空なら眉毛・目以外で一番多い色）
   faceSkinLow: "",     // 下から上がってくる肌の色（空なら肌の色と同じ）
@@ -159,6 +160,8 @@ if (EXT && EXT.defaults) Object.assign(DEFAULTS, EXT.defaults);
 
 /* =====================================================================
    スキン画像の読み込み（64x32の旧形式は64x64に変換）
+   128×128（高解像度）も読み込める。位置の計算はすべて 64×64 の単位のままで、
+   画像の 1 ピクセルが 64×64 の単位の 1/R（R = 画像の幅 ÷ 64）になる
    ===================================================================== */
 function el(cls, parent) { const d = document.createElement("div"); d.className = cls; if (parent) parent.appendChild(d); return d; }
 
@@ -179,11 +182,11 @@ function boxFaces(u, v, w, h, d) {
 }
 
 // 旧形式：右手足を左右反転して左手足を作る
-function mirrorLimb(ctx, srcU, srcV, dstU, dstV) {
+function mirrorLimb(ctx, srcU, srcV, dstU, dstV, R = 1) {
   const s = boxFaces(srcU, srcV, 4, 12, 4), t = boxFaces(dstU, dstV, 4, 12, 4);
   const map = { top: "top", bottom: "bottom", front: "front", back: "back", right: "left", left: "right" };
   for (const [sf, tf] of Object.entries(map)) {
-    const [su, sv, sw, sh] = s[sf], [tu, tv] = t[tf];
+    const [su, sv, sw, sh] = s[sf].map(x => x * R), [tu, tv] = t[tf].map(x => x * R);
     ctx.save();
     ctx.translate(tu + sw, tv);
     ctx.scale(-1, 1);
@@ -194,23 +197,24 @@ function mirrorLimb(ctx, srcU, srcV, dstU, dstV) {
 
 async function normalizeSkin(src) {
   const im = await loadImage(src);
-  if (im.width !== 64 || (im.height !== 64 && im.height !== 32)) {
-    throw new Error(`64×64 または 64×32 のスキン画像を選んでください（この画像は ${im.width}×${im.height}）`);
+  const W = im.width, R = W / 64;
+  if ((W !== 64 && W !== 128) || (im.height !== W && im.height !== W / 2)) {
+    throw new Error(`64×64・128×128（または旧形式の 64×32・128×64）のスキン画像を選んでください（この画像は ${im.width}×${im.height}）`);
   }
   const c = document.createElement("canvas");
-  c.width = 64; c.height = 64;
+  c.width = W; c.height = W;
   const ctx = c.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(im, 0, 0);
-  const legacy = im.height === 32;
+  const legacy = im.height === W / 2;
   if (legacy) {
-    mirrorLimb(ctx, 0, 16, 16, 48);   // 右足 → 左足
-    mirrorLimb(ctx, 40, 16, 32, 48);  // 右腕 → 左腕
+    mirrorLimb(ctx, 0, 16, 16, 48, R);   // 右足 → 左足
+    mirrorLimb(ctx, 40, 16, 32, 48, R);  // 右腕 → 左腕
   }
-  // スリム判定：右腕の 54〜55 列（20〜31 行）が全部透明ならスリム
+  // スリム判定：右腕の 54〜55 列（20〜31 行）が全部透明ならスリム（128×128 なら 2 倍の位置）
   let slim = !legacy;
   if (slim) {
-    const px = ctx.getImageData(54, 20, 2, 12).data;
+    const px = ctx.getImageData(54 * R, 20 * R, 2 * R, 12 * R).data;
     for (let i = 3; i < px.length; i += 4) if (px[i] !== 0) { slim = false; break; }
   }
   return { dataUrl: c.toDataURL("image/png"), slim };
@@ -290,14 +294,14 @@ function pushAabbFace(out, lo, hi, dir, uv) {
 }
 
 // 2層目を「ピクセルごとのブロック」にする（ピクセルごとに厚みを付ける）
-function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip) {
+function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1) {
   const half = tex.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]);
   const neg = d => d.map(x => -x);
   for (const [name, F] of Object.entries(FACE_DEFS)) {
     if (skip.includes(name)) continue;   // 他のパーツに接していて見えない面は作らない
     const corner = F.c.map((s, i) => s * half[i]);
-    const [fu, fv, fw, fh] = f[name];
-    const solid = (i, j) => i >= 0 && j >= 0 && i < fw && j < fh && alphaAt(fu + i, fv + j) >= 128;
+    const [fu, fv] = f[name], fw = f[name][2] * R, fh = f[name][3] * R, sp = 1 / R;   // i, j は画像のピクセル単位、sp は 1 ピクセルの大きさ
+    const solid = (i, j) => i >= 0 && j >= 0 && i < fw && j < fh && alphaAt(fu * R + i, fv * R + j) >= 128;
     for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
       if (!solid(i, j)) continue;
       // 端のブロックは、隣の面が見えるなら角を埋めるように伸ばす
@@ -308,13 +312,13 @@ function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip) {
       };
       const uLo = edge("u0", i === 0), uHi = edge("u1", i === fw - 1);
       const vLo = edge("v0", j === 0), vHi = edge("v1", j === fh - 1);
-      const base = add(add(corner, F.ua, i), F.va, j);
+      const base = add(add(corner, F.ua, i * sp), F.va, j * sp);
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-      for (const su of [-uLo, 1 + uHi]) for (const sv of [-vLo, 1 + vHi]) for (const sn of [0, T]) {
+      for (const su of [-uLo, sp + uHi]) for (const sv of [-vLo, sp + vHi]) for (const sn of [0, T]) {
         const q = add(add(add(base, F.ua, su), F.va, sv), F.n, sn);
         for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
       }
-      const uv = [fu + i + 0.5, fv + j + 0.5];
+      const uv = [fu + (i + 0.5) * sp, fv + (j + 0.5) * sp];
       const walls = [
         [F.n, true],
         [neg(F.ua), !solid(i - 1, j)], [F.ua, !solid(i + 1, j)],
@@ -382,9 +386,11 @@ class SkinRig {
       const token = this.token = {};
       const im = await loadImage(skin);
       if (token !== this.token) return;
-      const c = document.createElement("canvas"); c.width = 64; c.height = 64;
+      const W = im.width === 128 ? 128 : 64;   // 画像の幅（128 なら高解像度）
+      const c = document.createElement("canvas"); c.width = W; c.height = W;
       const ctx = c.getContext("2d"); ctx.drawImage(im, 0, 0);
-      this.pixels = ctx.getImageData(0, 0, 64, 64).data;
+      this.res = W;
+      this.pixels = ctx.getImageData(0, 0, W, W).data;
       const gl = this.gl;
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -402,7 +408,7 @@ class SkinRig {
 
   buildMeshes() {
     const gl = this.gl, c = this.cfg, aw = c.arm === "slim" ? 3 : 4;
-    const px = this.pixels, alphaAt = (x, y) => px[(y * 64 + x) * 4 + 3];
+    const px = this.pixels, W = this.res || 64, R = W / 64, alphaAt = (x, y) => px[(y * W + x) * 4 + 3];
     const T = (c.thick || 3) / 10;
     // [サイズ, 1層目uv, 2層目uv, 2層目のふくらみ, 立体化しない面（他パーツに接する面）]
     // ふくらみは隣同士で変える。足は胴体（0.27）より小さく（0.20／0.21）して、腰の横で足と胴体の側面の間に 0.03 以上のすき間を作る
@@ -421,7 +427,7 @@ class SkinRig {
       const out = [];
       pushBox(out, tex, tex, uv[0], uv[1]);
       if (c.overlay) {
-        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip);
+        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip, R);
         else pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
       }
       const buf = gl.createBuffer();
@@ -477,7 +483,10 @@ class SkinRig {
     // 接する面が同じ平面に重なってちらつかないよう、各パーツをごくわずかに離す
     const g = 0.02;
     // 腕と足は揺れると胴体の前後の面と重なるので、前後の厚みをわずかに薄くして常に胴体が手前に来るようにする
-    const armDepth = M4.s(1, 1, 0.99);
+    // さらに前へ 0.005 ずらす。2層目を立体にしたとき、腕の内側と胴体の横のブロックは同じ場所に入り込む。
+    // 前後の厚みを縮めるだけだと、真ん中（前後 0）の高さの壁が胴体の壁と同じ平面に残り、2層目に穴があるスキンでちらつくため。
+    // 縮める割合は 0.98 にして、128×128（半ピクセルごとの壁）でも、どの壁とも 0.005 以上離れるようにする
+    const armDepth = M4.chain(M4.t(0, 0, 0.005), M4.s(1, 1, 0.98));
     // 足は腕よりさらにわずかに薄くする（0.97）。腕と足の前後の面が同じ平面に並ぶと、腕の下端と足の上端の角で重なり、
     // また体が少しだけ（1° 未満）回ったとき、腰の外側の角で足と胴体の前後の面が触れてちらつくため
     const legDepth = M4.s(1, 1, 0.97);
@@ -745,9 +754,22 @@ class Motion {
    - 中央の線の左右で別々の目として扱う（外部から目の開きが届けば左右別々に閉じる）
    ===================================================================== */
 const Face = (() => {
-  const FX = 8, FY = 8;   // スキン画像の中の、顔の正面（1層目）の左上
-  const side = i => ((i % 8) < 4 ? 0 : 1);   // 0 = 画面の左に見える目、1 = 右
-  const at = (px, i) => { const o = ((FY + ((i / 8) | 0)) * 64 + FX + (i % 8)) * 4; return [px[o], px[o + 1], px[o + 2], px[o + 3]]; };
+  // 顔の正面（1層目）は、画像の (N, N) から N×N。N = 画像の幅 ÷ 8（64×64 なら 8、128×128 なら 16）。
+  // 眉毛・目のマスの番号は 行×N＋列。設定の faceN に、その番号がどちらの N のものかを記録する
+  const gridOf = px => Math.round(Math.sqrt(px.length / 4)) / 8;
+  const at = (px, i) => { const N = gridOf(px), W = N * 8, o = ((N + ((i / N) | 0)) * W + N + (i % N)) * 4; return [px[o], px[o + 1], px[o + 2], px[o + 3]]; };
+  // 記録されたマスを N×N の番号に直す（8×8 → 16×16 は 1 マスを 2×2 に、16×16 → 8×8 は 2×2 のどれかが塗ってあれば塗る）
+  const convert = (list, from, N) => {
+    if (!list || from === N) return list || [];
+    const out = new Set();
+    for (const i of list) {
+      const r = (i / from) | 0, c = i % from;
+      if (N > from) { const k = N / from; for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) out.add((r * k + a) * N + c * k + b); }
+      else { const k = from / N; out.add(((r / k) | 0) * N + ((c / k) | 0)); }
+    }
+    return [...out].sort((a, b) => a - b);
+  };
+  const lists = (cfg, N) => ({ brow: convert(cfg.faceBrow, cfg.faceN || 8, N), eye: convert(cfg.faceEye, cfg.faceN || 8, N) });
   const hex = c => "#" + c.slice(0, 3).map(v => v.toString(16).padStart(2, "0")).join("");
   const fromHex = h => /^#[0-9a-f]{6}$/i.test(h || "") ? [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)).concat(255) : null;
 
@@ -755,9 +777,9 @@ const Face = (() => {
   function skinColor(px, cfg) {
     const c = fromHex(cfg.faceSkin);
     if (c) return c;
-    const used = new Set([...(cfg.faceBrow || []), ...(cfg.faceEye || [])]), count = new Map();
+    const N = gridOf(px), l = lists(cfg, N), used = new Set([...l.brow, ...l.eye]), count = new Map();
     let best = null, bestN = 0;
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < N * N; i++) {
       if (used.has(i)) continue;
       const p = at(px, i); if (p[3] < 128) continue;
       const k = hex(p), n = (count.get(k) || 0) + 1; count.set(k, n);
@@ -766,21 +788,23 @@ const Face = (() => {
     return best;
   }
 
-  // 閉じ具合 close = [画面の左の目, 右の目]（0 = 開いている、1 = 閉じている）の顔 8×8（RGBA）を作る
+  // 閉じ具合 close = [画面の左の目, 右の目]（0 = 開いている、1 = 閉じている）の顔 N×N（RGBA）を作る
   function render(px, cfg, close) {
-    const out = new Uint8Array(64 * 4);
-    for (let i = 0; i < 64; i++) out.set(at(px, i), i * 4);
+    const N = gridOf(px), l = lists(cfg, N), side = i => ((i % N) < N / 2 ? 0 : 1);   // 0 = 画面の左に見える目、1 = 右
+    const out = new Uint8Array(N * N * 4);
+    for (let i = 0; i < N * N; i++) out.set(at(px, i), i * 4);
     const skin = skinColor(px, cfg);
     if (!skin) return out;
     const low = fromHex(cfg.faceSkinLow) || skin;
-    const put = (c, r, color) => { if (r >= 0 && r < 8) out.set(color, (r * 8 + c) * 4); };
-    const row = i => (i / 8) | 0, col = i => i % 8;
+    const put = (c, r, color) => { if (r >= 0 && r < N) out.set(color, (r * N + c) * 4); };
+    const row = i => (i / N) | 0, col = i => i % N;
     for (const s of [0, 1]) {
-      const eye = (cfg.faceEye || []).filter(i => side(i) === s);
+      const eye = l.eye.filter(i => side(i) === s);
       if (!eye.length || !close[s]) continue;
-      const brow = (cfg.faceBrow || []).filter(i => side(i) === s);
+      const brow = l.brow.filter(i => side(i) === s);
       const eyeTop = Math.min(...eye.map(row)), eyeBot = Math.max(...eye.map(row)), H = eyeBot - eyeTop + 1;
-      const L = cfg.blinkStyle === "meet" ? clamp(cfg.lidRows || 1, 1, H) : 0;   // 下から上がる段数
+      // 下から上がる段数（設定は 8×8 の段。16×16 では 2 倍の段数）
+      const L = cfg.blinkStyle === "meet" ? clamp((cfg.lidRows || 1) * N / 8, 1, H) : 0;
       const u = Math.round(close[s] * L);
       if (brow.length) {
         // 眉毛を d 段下げる：眉毛の上端から下げた眉毛の下端までを肌の色にしてから、眉毛を描く
@@ -839,15 +863,16 @@ const Face = (() => {
         close = [Math.max(close[0], v), Math.max(close[1], v)];
         if (this.blinks.every(b => now - b > 180)) this.blinks = [];
       }
-      const key = [close.map(v => Math.round(v * 8)).join(), (cfg.faceBrow || []).join(), (cfg.faceEye || []).join(),
+      const key = [close.map(v => Math.round(v * 16)).join(), (cfg.faceBrow || []).join(), (cfg.faceEye || []).join(), cfg.faceN,
         cfg.faceSkin, cfg.faceSkinLow, cfg.blinkStyle, cfg.lidRows].join("|");
       if (key === this.key) return;
       this.key = key;
-      rig.updatePixels(FX, FY, 8, 8, render(this.px, cfg, close));
+      const N = gridOf(this.px);
+      rig.updatePixels(N, N, N, N, render(this.px, cfg, close));
     }
   }
 
-  return { at, hex, fromHex, skinColor, render, toClose, Anim };
+  return { at, gridOf, convert, lists, hex, fromHex, skinColor, render, toClose, Anim };
 })();
 
 /* =====================================================================
@@ -891,7 +916,7 @@ const UI_HTML = `
     <details class="card" data-card="skin">
       <summary><span class="ico">🧍</span><span class="ttl">スキン</span><span class="sum" id="sum-skin"></span><span class="chev"></span></summary>
       <div class="body">
-        <div class="line"><label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64）</label><button class="q" data-help="file" title="説明を見る">?</button></div>
+        <div class="line"><label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64・128×128）</label><button class="q" data-help="file" title="説明を見る">?</button></div>
         <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
           <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
         <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
@@ -1051,23 +1076,25 @@ function startSettings() {
 
   // まばたきの拡大図を描く
   function drawFace() {
-    const cv = $("faceCanvas"), CELL = cv.width / 8, g = cv.getContext("2d"), px = rig.pixels;
+    const cv = $("faceCanvas"), g = cv.getContext("2d"), px = rig.pixels;
     g.clearRect(0, 0, cv.width, cv.height);
     $("faceMeet").style.display = cfg.blinkStyle === "meet" ? "" : "none";
     if (!px) { g.fillStyle = "#888"; g.font = "12px sans-serif"; g.fillText("スキンを読み込んでください", 18, 96); return; }
-    for (let i = 0; i < 64; i++) {
+    const N = Face.gridOf(px), CELL = cv.width / N, l = Face.lists(cfg, N);
+    for (let i = 0; i < N * N; i++) {
       const p = Face.at(px, i);
       g.fillStyle = `rgba(${p[0]},${p[1]},${p[2]},${p[3] / 255})`;
-      g.fillRect((i % 8) * CELL, ((i / 8) | 0) * CELL, CELL, CELL);
+      g.fillRect((i % N) * CELL, ((i / N) | 0) * CELL, CELL, CELL);
     }
     const mark = (list, color) => {
-      g.strokeStyle = color; g.lineWidth = 3;
-      for (const i of list || []) g.strokeRect((i % 8) * CELL + 2, ((i / 8) | 0) * CELL + 2, CELL - 4, CELL - 4);
+      const m = N > 8 ? 1 : 2;
+      g.strokeStyle = color; g.lineWidth = N > 8 ? 2 : 3;
+      for (const i of list) g.strokeRect((i % N) * CELL + m, ((i / N) | 0) * CELL + m, CELL - 2 * m, CELL - 2 * m);
     };
-    mark(cfg.faceBrow, "#ffd23f");
-    mark(cfg.faceEye, "#3fd8ff");
+    mark(l.brow, "#ffd23f");
+    mark(l.eye, "#3fd8ff");
     g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(4 * CELL, 0); g.lineTo(4 * CELL, 8 * CELL); g.stroke();   // 左右の目の境目
+    g.beginPath(); g.moveTo(N / 2 * CELL, 0); g.lineTo(N / 2 * CELL, N * CELL); g.stroke();   // 左右の目の境目
     const sk = Face.skinColor(px, cfg), low = Face.fromHex(cfg.faceSkinLow);
     $("faceSw").style.background = sk ? Face.hex(sk) : "transparent";
     $("faceSwText").textContent = cfg.faceSkin ? cfg.faceSkin : "自動（一番多い色）";
@@ -1143,7 +1170,7 @@ function startSettings() {
 
   // ---- 「？」の説明 ----
   const HELP = {
-    file: "Minecraft Java 版のスキン画像（64×64 の PNG）を選びます。古い 64×32 の画像も使えます。腕の太さ（デフォルト／スリム）は自動で判定します。",
+    file: "Minecraft Java 版のスキン画像（64×64 の PNG）を選びます。古い 64×32 の画像や、高解像度の 128×128 の画像も使えます。腕の太さ（デフォルト／スリム）は自動で判定します。",
     layer3d: "帽子や上着（2層目）を、ピクセルごとに厚みのあるブロックにします（3D 風）。厚みは下の「立体の厚み」で変えられます。",
     pos: "プレビューをクリック・ドラッグしても、足元の位置を動かせます。位置と大きさは、配信画面の幅・高さに対する割合です。",
     facing: "キャラの体をどちらに向けるかと、その角度です。左向き・右向きそれぞれの角度を覚えておけます。",
@@ -1194,9 +1221,12 @@ function startSettings() {
   const faceCv = $("faceCanvas");
   const paintFace = e => {
     const r = faceCv.getBoundingClientRect();
-    const cx = Math.floor((e.clientX - r.left) / r.width * 8), cy = Math.floor((e.clientY - r.top) / r.height * 8);
-    if (cx < 0 || cy < 0 || cx > 7 || cy > 7 || !rig.pixels) return;
-    const i = cy * 8 + cx, tool = cfg.faceTool;
+    if (!rig.pixels) return;
+    const N = Face.gridOf(rig.pixels);
+    const cx = Math.floor((e.clientX - r.left) / r.width * N), cy = Math.floor((e.clientY - r.top) / r.height * N);
+    if (cx < 0 || cy < 0 || cx >= N || cy >= N) return;
+    fitFace();
+    const i = cy * N + cx, tool = cfg.faceTool;
     if (tool === "skin" || tool === "skinLow") {
       cfg[tool === "skin" ? "faceSkin" : "faceSkinLow"] = Face.hex(Face.at(rig.pixels, i));
       refresh(); return;
@@ -1214,14 +1244,23 @@ function startSettings() {
   faceCv.addEventListener("pointerup", () => { painting = false; });
   $("faceTest").addEventListener("click", () => face.test());
   $("faceClear").addEventListener("click", () => { cfg.faceBrow = []; cfg.faceEye = []; cfg.faceSkin = ""; cfg.faceSkinLow = ""; refresh(); });
+  // 眉毛・目のマスの番号を、今のスキンの細かさ（8×8 / 16×16）に合わせて直す。直したら true
+  function fitFace() {
+    if (!rig.pixels) return false;
+    const N = Face.gridOf(rig.pixels);
+    if ((cfg.faceN || 8) === N) return false;
+    const l = Face.lists(cfg, N);
+    cfg.faceBrow = l.brow; cfg.faceEye = l.eye; cfg.faceN = N;
+    return true;
+  }
   // スキンを読み込み直したとき（読み込みは少し遅れて終わる）に拡大図を描き直す
   let facePx = null;
-  setInterval(() => { if (rig.pixels !== facePx) { facePx = rig.pixels; drawFace(); } }, 300);
+  setInterval(() => { if (rig.pixels !== facePx) { facePx = rig.pixels; if (fitFace()) refresh(); else drawFace(); } }, 300);
 
   $("reset").addEventListener("click", () => {
     // 腕の太さと、まばたきの眉毛・目・肌の色の指定はスキンに合わせたものなので残す
-    const { arm, faceBrow, faceEye, faceSkin, faceSkinLow } = cfg;
-    cfg = { ...DEFAULTS, arm, faceBrow, faceEye, faceSkin, faceSkinLow }; refresh();
+    const { arm, faceN, faceBrow, faceEye, faceSkin, faceSkinLow } = cfg;
+    cfg = { ...DEFAULTS, arm, faceN, faceBrow, faceEye, faceSkin, faceSkinLow }; refresh();
   });
 
   Helper.onchange = showHelper;

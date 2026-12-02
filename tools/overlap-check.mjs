@@ -7,6 +7,7 @@
 // 使い方：
 //   npm install --no-save playwright
 //   PW_CHANNEL=msedge node tools/overlap-check.mjs   （PC の Edge を使う。何回か実行して毎回 0 件になることを確認）
+//   SKIN=tools/skins/full_overlay_128.png PW_CHANNEL=msedge node tools/overlap-check.mjs   （128×128 のスキンでも確認する）
 //
 // 設定ページを file:// で直接開くので、補助アプリは不要。保存済みの設定にも影響しない。
 import { chromium } from "playwright";
@@ -15,7 +16,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pageURL = pathToFileURL(path.join(here, "..", "helper", "web", "index.html")).href;
-const skin = path.join(here, "skins", "full_overlay.png");
+// SKIN=tools/skins/full_overlay_128.png のように指定すると、そのスキンで調べる（128×128 の確認用）
+const skin = process.env.SKIN ? path.resolve(process.env.SKIN) : path.join(here, "skins", "full_overlay.png");
 
 const CASES = [ // [2層目を立体に, ゆらぎ%, 腕の開き°]
   [true, 0, 0], [false, 0, 0], [true, 0, 7], [true, 50, 7],

@@ -55,6 +55,8 @@ go run ./cmd/makeicon
 cd tools
 npm install --no-save playwright
 PW_CHANNEL=msedge node overlap-check.mjs
+SKIN=skins/full_overlay_holes.png PW_CHANNEL=msedge node overlap-check.mjs      # 2層目に穴があるスキン
+SKIN=skins/full_overlay_128_fine.png PW_CHANNEL=msedge node overlap-check.mjs   # 128×128（穴あり）
 ```
 
 ## リリース
