@@ -61,6 +61,7 @@
   details.card[open] > summary .sum { display: none; }
   .card .body { padding: 4px 14px 12px; border-top: 1px solid var(--line); }
   /* カードの中の「細かい調整」 */
+  .subhead { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 700; color: var(--muted, #a9a3b8); }
   details.sub { margin: 8px 0 0; border-top: 1px dashed var(--line); }
   details.sub > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 8px 0 4px; user-select: none; }
   /* 「？」を押すと説明が出る */
@@ -558,6 +559,7 @@ const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
   lc: null, rc: null,   // クリックの回数（左・右。「クリックで腕を振る」が ON のときだけ届く）
+  mb: 0,                // 押し続けているボタン（1 = 左、2 = 右）
   keys: 0, inputAt: -Infinity,   // 押されているキー（1=W 2=A 4=S 8=D 16=スペース 32=しゃがむキー。キーボードを読む版だけ）
   kbd: false,       // 補助アプリがキーボードを読む版か（設定ページにだけ届く）
   head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, eyeL, eyeR, at}
@@ -587,7 +589,7 @@ const Helper = {
       if (d.t === "x") { EXT && EXT.onMessage && EXT.onMessage(d); return; }
       if (d.t === "st") { this.views = d.views | 0; if (d.ver) this.version = d.ver; this.kbd = !!d.kbd; this.onchange && this.onchange(); return; }
       if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
-      if (d.lc != null) { this.lc = d.lc; this.rc = d.rc; }
+      if (d.lc != null) { this.lc = d.lc; this.rc = d.rc; this.mb = d.mb | 0; }
       if (d.k != null) { this.keys = d.k | 0; this.inputAt = performance.now(); }
       this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
     };
@@ -742,14 +744,16 @@ class Motion {
       const a = Math.sin(t * 2 * Math.PI / 2.4 + 0.8) * 8 * F, o = (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 2.5 * F;
       out.armSwR += a; out.armSwL -= a; out.armZR += o; out.armZL += o;
     }
-    // クリックで腕を振る（キャラの右腕。左クリックは大きく、右クリックは小さく）。回数が増えた分だけ振る
-    const click = (key, amp) => {
-      const n = Helper[key];
+    // クリックで腕を振る（キャラの右腕。左クリックは大きく、右クリックは小さく）。回数が増えた分だけ振り、
+    // ボタンを押し続けている間は、マイクラで掘り続けるときのように振り続ける（1 回 0.3 秒）
+    const click = (key, amp, bit) => {
+      const n = Helper[key], next = key + "Next";
       if (n == null) return;
-      if (e[key] != null && n > e[key] && c.clickSwing !== false) e.swings.push({ at: now, amp });
+      if (e[key] != null && n > e[key] && c.clickSwing !== false) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
+      else if (c.clickSwing !== false && Helper.connected && (Helper.mb & bit) && now >= (e[next] || 0)) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
       e[key] = n;
     };
-    click("lc", 75); click("rc", 40);
+    click("lc", 75, 1); click("rc", 40, 2);
     e.swings = e.swings.filter(w => now - w.at < 300).slice(-2);
     for (const w of e.swings) { const h = Math.sin(Math.PI * (now - w.at) / 300); out.armSwR += h * w.amp; out.armZR += h * 6; }
     // 寝落ち：首がこくりこくり（ゆっくり下がって、ときどきカクッと戻る）、少し首をかしげ、腕の力が抜ける
@@ -778,6 +782,7 @@ class Motion {
     const e = this.exState(now), h = Helper.head;
     let active = Helper.lastMove;
     if (Helper.connected && now - Helper.inputAt < 1000 && Helper.keys) active = now;   // キーを押している（キーボードを読む版）
+    if (Helper.mb) active = now;   // ボタンを押し続けている
     if (Helper.lc !== e.slc || Helper.rc !== e.src) { if (e.slc != null || e.src != null) active = now; e.slc = Helper.lc; e.src = Helper.rc; }   // クリックした
     if (c.mode === "ext" && h && h.found && now - h.at < 1000) active = now;
     e.lastActive = Math.max(e.lastActive, active);
@@ -1039,9 +1044,12 @@ const UI_HTML = `
       </div>
     </details>
 
-    <details class="card" data-card="input" id="kbdCard" style="display:none">
-      <summary><span class="ico">⌨️</span><span class="ttl">キーボード</span><span class="sum" id="sum-input"></span><span class="chev"></span></summary>
+    <details class="card" data-card="input">
+      <summary><span class="ico">🎮</span><span class="ttl">操作に合わせた動き</span><span class="sum" id="sum-input"></span><span class="chev"></span></summary>
       <div class="body">
+        <label class="check"><input type="checkbox" data-key="clickSwing">クリックで腕を振る<button class="q" data-help="clickSwing" title="説明を見る">?</button></label>
+        <div id="kbdBox" style="display:none">
+        <div class="subhead">キーボード</div>
         <label class="check"><input type="checkbox" data-key="kbdWalk">W・A・S・D で歩く<button class="q" data-help="kbdWalk" title="説明を見る">?</button></label>
         <label class="check" style="margin-left:22px"><input type="checkbox" data-key="kbdTurn">A・D でその方向へ少し向く</label>
         <div class="row" style="margin-left:22px"><span>向く角度</span><input type="range" data-key="turnDeg" min="5" max="45" step="5"><output></output></div>
@@ -1050,6 +1058,7 @@ const UI_HTML = `
         <div class="row two" style="margin-left:22px"><span>しゃがむキー</span>
           <div class="seg" data-key="crouchKey"><button data-v="shift">Shift</button><button data-v="ctrl">Ctrl</button></div></div>
         <p class="note" style="margin:6px 0 0">ON にした種類のキーだけを補助アプリが読みます。ほかのキーは読まずに捨て、記録や送信もしません。</p>
+        </div>
       </div>
     </details>
 
@@ -1058,7 +1067,6 @@ const UI_HTML = `
       <div class="body">
         <div class="row"><span>ふわふわの強さ<button class="q" data-help="fuwa" title="説明を見る">?</button></span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
         <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
-        <label class="check"><input type="checkbox" data-key="clickSwing">クリックで腕を振る<button class="q" data-help="clickSwing" title="説明を見る">?</button></label>
         <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード<button class="q" data-help="sleep" title="説明を見る">?</button></label>
         <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
       </div>
@@ -1154,8 +1162,8 @@ function startSettings() {
     put("sum-look", `${cfg.facing === "right" ? "右" : "左"}向き ${cfg.facing === "right" ? cfg.angR : cfg.angL}°`);
     const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
     put("sum-move", modeBtn ? modeBtn.textContent : "");
-    $("kbdCard").style.display = Helper.kbd ? "" : "none";   // キーボードを読む版のときだけ出す
-    const kb = [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`].filter(Boolean);
+    $("kbdBox").style.display = Helper.kbd ? "" : "none";   // キーボードの項目は、キーボードを読む版のときだけ出す
+    const kb = [cfg.clickSwing && "クリック"].concat(Helper.kbd ? [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`] : []).filter(Boolean);
     put("sum-input", kb.length ? kb.join("・") : "使わない");
     const fw = cfg.fuwa > 0 && cfg.fuwaArm ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
     put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
@@ -1276,7 +1284,7 @@ function startSettings() {
     fuwa: "腕の揺れの大きさです。0% で止まります。",
     kbdWalk: "W・A・S・D を押している間、その場で足と腕を振って歩きます。「A・D でその方向へ少し向く」を ON にすると、A・D を押している間だけ、今の向きから「向く角度」だけその方向を向き、離すと戻ります。",
     kbdCrouch: "しゃがむキーを押している間、上半身を前に倒して低くなります。しゃがんだまま W・A・S・D を押すと、ゆっくり歩きます。マイクラの初期設定では、しゃがむのは Shift です。",
-    clickSwing: "マウスをクリックすると、キャラが右腕を振ります（左クリックは大きく、右クリックは小さく）。補助アプリは、ボタンを押した回数だけを数えます。どこを押したかは読みません。OFF にすると数えません。",
+    clickSwing: "マウスをクリックすると、キャラが右腕を振ります（左クリックは大きく、右クリックは小さく）。押し続けている間は、振り続けます。補助アプリは、ボタンを押した回数と、押し続けているかどうかだけを読みます。どこを押したかは読みません。OFF にすると数えません。",
     sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
     blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
     blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",

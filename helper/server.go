@@ -251,6 +251,7 @@ var (
 	setKeyboard   func(on bool)                        // キーボードの読み取りを始める／止める
 	leftClicks    uint32
 	rightClicks   uint32
+	buttonsHeld   uint32 // 押し続けているボタン（1 = 左、2 = 右）。押し続けている間、腕を振り続けるため
 )
 
 // 設定を受け取ったとき：「クリックで腕を振る」の ON／OFF だけを見る
@@ -268,6 +269,7 @@ func applyCfg(cfg json.RawMessage) {
 	v := int32(1)
 	if c.ClickSwing != nil && !*c.ClickSwing {
 		v = 0
+		atomic.StoreUint32(&buttonsHeld, 0)
 	}
 	atomic.StoreInt32(&clickOn, v)
 	// キーボードを読む版だけ：ON にした種類のキーがあるときだけキーボードを読む
@@ -284,7 +286,7 @@ func applyCfg(cfg json.RawMessage) {
 	}
 }
 
-// マウスのボタン（Raw Input の usButtonFlags）：左を押した = 0x0001、右を押した = 0x0004
+// マウスのボタン（Raw Input の usButtonFlags）：左を押した = 0x0001、離した = 0x0002、右を押した = 0x0004、離した = 0x0008
 func countClicks(flags uint16) {
 	if atomic.LoadInt32(&clickOn) == 0 {
 		return
@@ -294,6 +296,28 @@ func countClicks(flags uint16) {
 	}
 	if flags&0x0004 != 0 {
 		atomic.AddUint32(&rightClicks, 1)
+	}
+	if flags&0x000f == 0 {
+		return
+	}
+	for { // 押し続けているか（押したら印を付け、離したら消す）
+		old := atomic.LoadUint32(&buttonsHeld)
+		nw := old
+		if flags&0x0001 != 0 {
+			nw |= 1
+		}
+		if flags&0x0002 != 0 {
+			nw &^= 1
+		}
+		if flags&0x0004 != 0 {
+			nw |= 2
+		}
+		if flags&0x0008 != 0 {
+			nw &^= 2
+		}
+		if atomic.CompareAndSwapUint32(&buttonsHeld, old, nw) {
+			return
+		}
 	}
 }
 
@@ -485,18 +509,18 @@ func pump(h *hub, input inputSource) {
 	defer tick.Stop()
 	lastSent := time.Time{}
 	lastShow := false
-	var lastL, lastR uint32
+	var lastL, lastR, lastHeld uint32
 	lastKeys := ""
 	for range tick.C {
 		dx, dy := input.takeDelta()
 		show, cx, cy := input.cursor()
-		lc, rc := atomic.LoadUint32(&leftClicks), atomic.LoadUint32(&rightClicks)
+		lc, rc, held := atomic.LoadUint32(&leftClicks), atomic.LoadUint32(&rightClicks), atomic.LoadUint32(&buttonsHeld)
 		keys := ""
 		if keyFields != nil {
 			keys = keyFields()
 		}
 		now := time.Now()
-		quiet := dx == 0 && dy == 0 && show == lastShow && lc == lastL && rc == lastR && keys == lastKeys
+		quiet := dx == 0 && dy == 0 && show == lastShow && lc == lastL && rc == lastR && held == lastHeld && keys == lastKeys
 		if quiet && (!show || now.Sub(lastSent) < 100*time.Millisecond) && now.Sub(lastSent) < time.Second {
 			continue
 		}
@@ -506,13 +530,13 @@ func pump(h *hub, input inputSource) {
 		}
 		clicks := ""
 		if atomic.LoadInt32(&clickOn) != 0 {
-			clicks = fmt.Sprintf(`,"lc":%d,"rc":%d`, lc, rc) // クリックの回数（表示ページは増えた分だけ腕を振る）
+			clicks = fmt.Sprintf(`,"lc":%d,"rc":%d,"mb":%d`, lc, rc, held) // クリックの回数（増えた分だけ腕を振る）と、押し続けているボタン
 		}
 		msg := fmt.Sprintf(`{"t":"m","dx":%d,"dy":%d,"cur":%d,"cx":%.4f,"cy":%.4f%s%s}`, dx, dy, cur, cx, cy, clicks, keys)
 		h.broadcast([]byte(msg), "")
 		lastSent = now
 		lastShow = show
-		lastL, lastR = lc, rc
+		lastL, lastR, lastHeld = lc, rc, held
 		lastKeys = keys
 	}
 }
