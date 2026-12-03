@@ -73,6 +73,7 @@ OBS の「ブラウザ」ソースで配信画面に載せます。Windows 10 / 
 | 「すでに起動しています」と出る | BlockTuber は1つだけ起動できます。タスクバーにあるウィンドウを使ってください。 |
 | ウィンドウの中が真っ白・何も表示されない | ショートカットを作り、「プロパティ」→「リンク先」の最後に半角スペースと `--browser` を足して起動してください。小さなウィンドウ＋いつものブラウザで設定画面を開く方式になります。 |
 | マウスを動かしてもキャラが動かない | 設定画面の「モード」が「マウス連動」になっているか確認してください。 |
+| 「スマート アプリ コントロールによって、安全でない可能性があるアプリの一部がブロックされました」と出て、「実行」を選べない | Windows 11 の「スマート アプリ コントロール」が ON になっています。今の BlockTuber は署名（発行元の証明）がないため、この機能が ON の PC では起動できません。署名を付ける準備を進めています（[Code signing policy](docs/CODE_SIGNING_POLICY.md)）。スマート アプリ コントロールを OFF にすれば起動できますが、PC の保護が弱くなり、Windows のバージョンによってはあとから ON に戻せないことがあるため、おすすめはしません。状態は「Windows セキュリティ」→「アプリとブラウザー コントロール」→「スマート アプリ コントロールの設定」で確認できます。 |
 | ウイルス対策ソフトに止められる | 署名のない個人製アプリのため、誤って検出されることがあります。心配な場合は使用を控えてください。 |
 
 WebView2（Windows に標準で入っている表示部品）が無い PC では、自動で「小さなウィンドウ＋いつものブラウザ」の方式で動きます。
@@ -97,6 +98,13 @@ WebView2（Windows に標準で入っている表示部品）が無い PC では
 exe に含まれる外部ライブラリ（go-webview2、go-winloader、Microsoft WebView2 SDK、Go）のライセンスは [helper/licenses.txt](helper/licenses.txt) にあります。設定画面の下の「ライセンス」からも見られます。
 
 Minecraft は Mojang Synergies AB の商標です。
+
+## Code signing policy（コード署名の方針）
+
+exe に、オープンソース向けの無料のコード署名を付ける準備をしています（Windows の「スマート アプリ コントロール」が ON の PC でも動くようにするため）。
+署名の方針・担当者・プライバシーポリシーは [Code signing policy](docs/CODE_SIGNING_POLICY.md) にあります。
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（申請中。承認されるまでのリリースは署名なしです）
 
 ## 開発者向け
 
