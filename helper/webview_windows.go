@@ -47,6 +47,9 @@ func webWndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 	switch m {
 	case wmInput:
 		onRawInput(lParam)
+	case wmSetKeyboard:
+		applyKeyboard(hwnd, wParam != 0)
+		return 0
 	case wmSize:
 		if web != nil {
 			web.Resize()
@@ -119,6 +122,7 @@ func runWebViewWindow(hInst uintptr) bool {
 		pDestroyWindow.Call(hwnd)
 		return false
 	}
+	startKeyboardIfWanted(hwnd)
 	pShowWindow.Call(hwnd, swShowNormal)
 	pUpdateWindow.Call(hwnd)
 

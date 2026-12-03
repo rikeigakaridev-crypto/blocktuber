@@ -26,6 +26,10 @@ const CASES = [ // [2層目を立体に, ゆらぎ%, 腕の開き°]
 // 動きの追加：[名前, 2層目を立体に, 調べるコマ数]
 const ACTIONS = [
   ["ふわふわ", true, 10], ["ふわふわ", false, 10], ["寝落ち", true, 8], ["寝落ち", false, 8], ["起きる", true, 5], ["起きる", false, 5],
+  ["左クリック", true, 6], ["右クリック", false, 6],
+  // キーボードで動かす（キーボードを読む版で使う動き。画面の部品は同じなので、通常版の設定ページで調べられる）
+  ["歩く", true, 10], ["歩く", false, 10], ["ジャンプ", true, 6],
+  ["しゃがむ", true, 8], ["しゃがむ", false, 8], ["しゃがみ歩き", true, 10], ["左を向く", true, 6], ["右を向く", false, 6],
 ];
 
 // PW_CHANNEL=msedge で、PC に入っている Edge を使う（Playwright のブラウザのダウンロード不要）
@@ -135,7 +139,7 @@ for (const [layer3d, breath, spread] of CASES) {
 const hasExtra = await page.evaluate(() => typeof Motion !== "undefined" && typeof Motion.prototype.extra === "function");
 if (hasExtra) {
   for (const [name, layer3d, frames] of ACTIONS) {
-    await setup(layer3d, 50, 7, { fuwa: 100, fuwaArm: true, sleep: true });
+    await setup(layer3d, 50, 7, { fuwa: 100, fuwaArm: true, sleep: true, clickSwing: true, kbdWalk: true, kbdTurn: true, kbdJump: true, kbdCrouch: true });
     let bad = 0; const ex = new Set();
     for (let f = 0; f < frames; f++) {
       const r = await page.evaluate(async ([name, f, frames]) => {
@@ -145,6 +149,18 @@ if (hasExtra) {
         if (name === "寝落ち") { e.sleep = 1; e.lastActive = -1e12; Helper.lastMove = -Infinity; }
         if (name === "起きる") e.wakeAt = now - 350 * k;
         if (name !== "起きる") await new Promise(r => setTimeout(r, 120 + f * 330));   // 揺れ・こくりのいろいろな時点
+        if (name.endsWith("クリック")) e.swings = [{ at: performance.now() - 300 * k, amp: name === "左クリック" ? 75 : 40 }];   // 腕の振りの途中
+        if ("keys" in Helper) {
+          // キーが届いている状態にして、動きの途中のいろいろな時点を作る
+          const t = performance.now();
+          Helper.inputAt = t + 1e9;
+          Helper.keys = { "歩く": 1, "ジャンプ": 16, "しゃがむ": 32, "しゃがみ歩き": 33, "左を向く": 3, "右を向く": 9 }[name] || 0;
+          e.space = Helper.keys === 16; e.jumpAt = name === "ジャンプ" ? t - 450 * k : -1e9;
+          e.crouch = name.startsWith("しゃが") ? k : 0;
+          e.turn = name === "左を向く" ? -10 * k : name === "右を向く" ? 10 * k : 0;
+          const walking = Helper.keys & 15;
+          e.walk = walking ? 1 : 0; e.phase = walking ? f * 0.77 : 0;   // 足の振りのいろいろな時点
+        }
         return __countFrame(__parts);
       }, [name, f, frames]);
       bad += r.bad; r.ex.forEach(x => ex.add(x));

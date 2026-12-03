@@ -146,6 +146,14 @@ const DEFAULTS = {
   fuwaArm: true,       // 腕がふんわり揺れる
   sleep: true,         // 寝落ちモード：しばらくマウスを動かさないと眠る（マウス連動・外部入力のモードだけ）
   sleepSec: 60,        // 寝るまでの時間（秒）
+  clickSwing: true,    // クリックで腕を振る（補助アプリはボタンを押した回数だけを数える）
+  // キーボードで動かす（キーボードを読む版 blocktuber-keyboard.exe だけで使える）。ON にした種類のキーだけを補助アプリが読む
+  kbdWalk: false,      // W・A・S・D で歩く
+  kbdTurn: true,       // 歩くとき、A・D を押している間はその方向へ少し向く（離すと元の向き）
+  turnDeg: 10,         // A・D で今の向きから足す角度
+  kbdJump: false,      // スペースでジャンプ
+  kbdCrouch: false,    // 押している間しゃがむ（しゃがんだまま歩くとゆっくり）
+  crouchKey: "shift",  // しゃがむキー：shift | ctrl（マイクラの初期設定は Shift）
 };
 
 // 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
@@ -476,9 +484,14 @@ class SkinRig {
 
     const aw = c.arm === "slim" ? 3 : 4;
     // 体全体の上下（ふわふわ・起きたときの跳ね）は、キャラの上方向へ動かす
-    const root = M4.chain(M4.rx(c.camPitch), M4.ry(this.facingDeg), M4.t(0, p.up || 0, 0));
+    // A・D で向きを足す分（p.turn）も、ここで体全体を回す
+    const root = M4.chain(M4.rx(c.camPitch), M4.ry(this.facingDeg + (p.turn || 0)), M4.t(0, p.up || 0, 0));
+    // しゃがむ（p.crouch：0〜1）：マイクラのスニークのように、上半身を首の付け根を中心に前へ倒す。
+    // 胴体の下端が足の上に来るように上半身を下げ、足は後ろへずらす
+    const lean = 28 * (p.crouch || 0), lr = lean * Math.PI / 180;
+    const drop = 12 * (1 - Math.cos(lr)), legBack = -12 * Math.sin(lr) * 0.7;
     // 呼吸：腰の位置は固定したまま、胴体を腰から上へわずかに伸ばす（上半身と下半身の間にすき間ができないように）
-    const upper = M4.chain(root, M4.t(0, 12, 0), M4.ry(p.bodyYaw));
+    const upper = M4.chain(root, M4.t(0, 12 - drop, 0), M4.ry(p.bodyYaw), M4.t(0, 12, 0), M4.rx(lean), M4.t(0, -12, 0));
     const chest = 12 * p.lift;
     // 接する面が同じ平面に重なってちらつかないよう、各パーツをごくわずかに離す
     const g = 0.02;
@@ -493,14 +506,23 @@ class SkinRig {
     // 腕の前後の揺れがほんの少し（1° 未満）だと、前後の面が胴体の面とほぼ平行のまま交差してちらつく。
     // 1° 未満はちょうど 0° にして、面どうしのすき間を保つ
     const sw = a => (Math.abs(a || 0) < 1 ? 0 : a);
+    // 首を大きくかしげると頭の角が胴体の2層目に入り込む。そのとき頭の上下・左右の向き（胴体に対して）がほんの少し（1° 未満）だと、
+    // 頭と胴体の前後向きの壁がほぼ平行のまま交差してちらつくので、0° にする
+    const tilted = Math.abs(p.roll) > 4;
+    const hp = tilted && Math.abs(p.pitch) < 1 ? 0 : p.pitch;
+    const hy = tilted && Math.abs(p.yaw - p.bodyYaw) < 1 ? 0 : p.yaw - p.bodyYaw;
     const mats = {
-      legR: M4.chain(root, M4.t(-2 - g / 4, 6 - g, 0), legDepth),
-      legL: M4.chain(root, M4.t(2 + g / 4, 6 - g, 0), legDepth),
+      // 足は股の付け根を中心に前後に振る（+ で前）
+      legR: M4.chain(root, M4.t(-2 - g / 4, 12 - g, legBack), M4.rx(-sw(p.legR)), M4.t(0, -6, 0), legDepth),
+      legL: M4.chain(root, M4.t(2 + g / 4, 12 - g, legBack), M4.rx(-sw(p.legL)), M4.t(0, -6, 0), legDepth),
       body: M4.chain(upper, M4.s(0.995, 1 + p.lift, 1), M4.t(0, 6, 0)),   // 頭と同じ幅なので、側面が重ならないようわずかに細く
       // 腕は肩を中心に、横へ開く（armZ：+ で外へ）と前後に揺れる（armSw：+ で前）
       armR: M4.chain(upper, M4.t(-(4 + aw / 2 + g), 10 + chest, 0), M4.rz(-(p.arm + (p.armZR || 0))), M4.rx(-sw(p.armSwR)), M4.t(0, -4, 0), armDepth),
       armL: M4.chain(upper, M4.t(4 + aw / 2 + g, 10 + chest, 0), M4.rz(p.arm + (p.armZL || 0)), M4.rx(-sw(p.armSwL)), M4.t(0, -4, 0), armDepth),
-      head: M4.chain(upper, M4.t(0, 12 + chest + g, 0), M4.ry(p.yaw - p.bodyYaw), M4.rx(-p.pitch), M4.rz(-p.roll), M4.t(0, 4, 0), M4.s(1.01, 1, 1)),   // 頭は横幅を 1% 広げ、胴体の側面とのすき間を 0.06 にする（首の横でちらつかないように）
+      head: M4.chain(upper, M4.t(0, 12 + chest + g, 0), M4.ry(hy), M4.rx(-hp), M4.rz(-p.roll), M4.t(0, 4, 0.01), M4.s(1.01, 1, 1)),
+      // 頭は横幅を 1% 広げ、胴体の側面とのすき間を 0.06 にする（首の横でちらつかないように）。
+      // さらに前へ 0.01 ずらす：首をかしげると、2層目を立体にしたときの頭の横のブロックが胴体の横のブロックに入り込み、
+      // 前後を向いた壁（どちらも 0.5 ごとの同じ位置）が同じ平面に並んでちらつくため。0.01 なら腕（0.98 倍＋0.005）の壁とも 0.005 以上離れる
     };
 
     const L = this.loc;
@@ -535,6 +557,9 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
+  lc: null, rc: null,   // クリックの回数（左・右。「クリックで腕を振る」が ON のときだけ届く）
+  keys: 0, inputAt: -Infinity,   // 押されているキー（1=W 2=A 4=S 8=D 16=スペース 32=しゃがむキー。キーボードを読む版だけ）
+  kbd: false,       // 補助アプリがキーボードを読む版か（設定ページにだけ届く）
   head: null,       // 外部から届いた頭の向き {found, yaw, pitch, roll, eyeL, eyeR, at}
                     // （度。+yaw で画面の右を向く。eyeL/eyeR は画面の左／右に見える目の開き 0〜1、無ければ null）
   lastFace: -Infinity,
@@ -560,8 +585,10 @@ const Helper = {
         return;
       }
       if (d.t === "x") { EXT && EXT.onMessage && EXT.onMessage(d); return; }
-      if (d.t === "st") { this.views = d.views | 0; if (d.ver) this.version = d.ver; this.onchange && this.onchange(); return; }
+      if (d.t === "st") { this.views = d.views | 0; if (d.ver) this.version = d.ver; this.kbd = !!d.kbd; this.onchange && this.onchange(); return; }
       if (d.dx || d.dy) { this.dx += d.dx; this.dy += d.dy; this.lastMove = performance.now(); }
+      if (d.lc != null) { this.lc = d.lc; this.rc = d.rc; }
+      if (d.k != null) { this.keys = d.k | 0; this.inputAt = performance.now(); }
       this.cur = d.cur ? { x: d.cx, y: d.cy } : null;
     };
     ws.onclose = () => {
@@ -669,21 +696,62 @@ class Motion {
       yaw: this.cur.yaw,
       pitch: this.cur.pitch + s * 1.5 * amp + x.pitch,
       roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp + x.roll,   // ゆっくりした首の揺れ
-      bodyYaw: this.cur.yaw * c.follow / 100,
+      // 歩いて足を振っている間と、しゃがんでいる間は、体の回りが 1° 未満なら 0° にする。足の上端の角が胴体に入り込むので、
+      // 体がほんの少しだけ回ると、胴体と足の横向きの壁がほぼ平行のまま交差してちらつくため
+      bodyYaw: x.legMoving && Math.abs(this.cur.yaw * c.follow / 100) < 1 ? 0 : this.cur.yaw * c.follow / 100,
       lift: (s + 1) * 0.013 * amp,   // 胴体の伸び（割合）
       arm: Math.max(0.5, c.armSpread + (s + 1) * 1.6 * amp),   // 完全に真下だと腕と胴体の面が平行に重なるので、最低0.5度は開く
-      up: x.up, armSwR: x.armSwR, armSwL: x.armSwL, armZR: x.armZR, armZL: x.armZL,
+      up: x.up, legR: x.legR, legL: x.legL, armSwR: x.armSwR, armSwL: x.armSwL, armZR: x.armZR, armZL: x.armZL,
+      crouch: x.crouch, turn: x.turn,
     });
   }
 
   // ふわふわ（体全体の上下・腕の揺れ）と、寝落ち（首のこくり・Zzz・起きたときの跳ね）
   extra(now, c) {
     const t = now / 1000, F = (c.fuwa ?? 50) / 100, e = this.exState(now);
-    const out = { up: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0 };
+    const out = { up: 0, legR: 0, legL: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0, crouch: 0, turn: 0, legMoving: false };
+    const dt = Math.min(0.1, Math.max(0, (now - (e.at ?? now)) / 1000)); e.at = now;
+
+    // キーボードで動かす（キーボードを読む版だけ。補助アプリは ON にした種類のキーしか送らないが、念のためこちらでも設定どおりに絞る）
+    const live = Helper.connected && now - Helper.inputAt < 1000;
+    const keys = live ? Helper.keys & ((c.kbdWalk ? 15 : 0) | (c.kbdJump ? 16 : 0) | (c.kbdCrouch ? 32 : 0)) : 0;
+    // しゃがむ：押している間。頭は前に倒れすぎないよう、少しだけ下を向く程度に戻す
+    e.crouch += (((keys & 32) ? 1 : 0) - e.crouch) * (1 - Math.exp(-14 * dt));
+    out.crouch = e.crouch < 0.002 ? 0 : e.crouch;
+    out.pitch += 28 * out.crouch * 0.75;
+    // A・D：押している間は、今の向きからその方向へ少し向き、離すと戻る（両方押したときは戻る）
+    const T = c.turnDeg ?? 10;
+    const want = c.kbdTurn === false ? 0 : (keys & 2) && !(keys & 8) ? -T : (keys & 8) && !(keys & 2) ? T : 0;
+    e.turn += (want - e.turn) * (1 - Math.exp(-9 * dt));
+    out.turn = Math.abs(e.turn) < 0.05 ? 0 : e.turn;
+    // 歩く：W・A・S・D を押している間、その場で足と腕を交互に振る。しゃがんでいるときは、ゆっくり小さく
+    e.walk += (((keys & 15) ? 1 : 0) - e.walk) * (1 - Math.exp(-10 * dt));
+    e.phase = e.walk > 0.01 ? e.phase + dt * 2 * Math.PI * 1.8 * (1 - 0.55 * out.crouch) : 0;
+    const step = Math.sin(e.phase) * 30 * e.walk * (1 - 0.4 * out.crouch);
+    out.legR += step; out.legL -= step; out.armSwR -= step * 0.8; out.armSwL += step * 0.8;
+    out.up += Math.abs(Math.sin(e.phase)) * 0.5 * e.walk * (1 - out.crouch);
+    out.legMoving = e.walk > 0.01 || out.crouch > 0;   // 足の上端が胴体に入り込む姿勢（歩く・しゃがむ）
+    // ジャンプ：スペースを押した瞬間に小さく跳ねる
+    const space = (keys & 16) !== 0;
+    if (space && !e.space && now - e.jumpAt > 450) e.jumpAt = now;
+    e.space = space;
+    const jk = (now - e.jumpAt) / 450;
+    if (jk >= 0 && jk < 1) { const h = Math.sin(Math.PI * jk); out.up += 4 * jk * (1 - jk) * 3; out.armZR += 12 * h; out.armZL += 12 * h; }
+
     if (c.fuwaArm !== false) {
       const a = Math.sin(t * 2 * Math.PI / 2.4 + 0.8) * 8 * F, o = (Math.sin(t * 2 * Math.PI / 2.4) + 1) * 2.5 * F;
       out.armSwR += a; out.armSwL -= a; out.armZR += o; out.armZL += o;
     }
+    // クリックで腕を振る（キャラの右腕。左クリックは大きく、右クリックは小さく）。回数が増えた分だけ振る
+    const click = (key, amp) => {
+      const n = Helper[key];
+      if (n == null) return;
+      if (e[key] != null && n > e[key] && c.clickSwing !== false) e.swings.push({ at: now, amp });
+      e[key] = n;
+    };
+    click("lc", 75); click("rc", 40);
+    e.swings = e.swings.filter(w => now - w.at < 300).slice(-2);
+    for (const w of e.swings) { const h = Math.sin(Math.PI * (now - w.at) / 300); out.armSwR += h * w.amp; out.armZR += h * 6; }
     // 寝落ち：首がこくりこくり（ゆっくり下がって、ときどきカクッと戻る）、少し首をかしげ、腕の力が抜ける
     const sl = e.sleep;
     if (sl > 0.001) {
@@ -700,7 +768,8 @@ class Motion {
   }
 
   exState(now) {
-    return this.ex || (this.ex = { sleep: 0, lastActive: now, wakeAt: -1e9 });
+    return this.ex || (this.ex = { sleep: 0, lastActive: now, wakeAt: -1e9, swings: [], lc: null, rc: null, slc: null, src: null,
+      crouch: 0, turn: 0, walk: 0, phase: 0, jumpAt: -1e9, space: false });
   }
 
   // 寝落ちの度合い（0 = 起きている、1 = 寝ている）。マウス連動・外部入力のモードで、
@@ -708,6 +777,8 @@ class Motion {
   sleepLevel(now, dt, c) {
     const e = this.exState(now), h = Helper.head;
     let active = Helper.lastMove;
+    if (Helper.connected && now - Helper.inputAt < 1000 && Helper.keys) active = now;   // キーを押している（キーボードを読む版）
+    if (Helper.lc !== e.slc || Helper.rc !== e.src) { if (e.slc != null || e.src != null) active = now; e.slc = Helper.lc; e.src = Helper.rc; }   // クリックした
     if (c.mode === "ext" && h && h.found && now - h.at < 1000) active = now;
     e.lastActive = Math.max(e.lastActive, active);
     const can = c.sleep !== false && Helper.connected && (c.mode === "helper" || c.mode === "ext");
@@ -968,11 +1039,26 @@ const UI_HTML = `
       </div>
     </details>
 
+    <details class="card" data-card="input" id="kbdCard" style="display:none">
+      <summary><span class="ico">⌨️</span><span class="ttl">キーボード</span><span class="sum" id="sum-input"></span><span class="chev"></span></summary>
+      <div class="body">
+        <label class="check"><input type="checkbox" data-key="kbdWalk">W・A・S・D で歩く<button class="q" data-help="kbdWalk" title="説明を見る">?</button></label>
+        <label class="check" style="margin-left:22px"><input type="checkbox" data-key="kbdTurn">A・D でその方向へ少し向く</label>
+        <div class="row" style="margin-left:22px"><span>向く角度</span><input type="range" data-key="turnDeg" min="5" max="45" step="5"><output></output></div>
+        <label class="check"><input type="checkbox" data-key="kbdJump">スペースでジャンプ</label>
+        <label class="check"><input type="checkbox" data-key="kbdCrouch">しゃがむ<button class="q" data-help="kbdCrouch" title="説明を見る">?</button></label>
+        <div class="row two" style="margin-left:22px"><span>しゃがむキー</span>
+          <div class="seg" data-key="crouchKey"><button data-v="shift">Shift</button><button data-v="ctrl">Ctrl</button></div></div>
+        <p class="note" style="margin:6px 0 0">ON にした種類のキーだけを補助アプリが読みます。ほかのキーは読まずに捨て、記録や送信もしません。</p>
+      </div>
+    </details>
+
     <details class="card" data-card="fuwa">
       <summary><span class="ico">☁️</span><span class="ttl">ふわふわ・寝落ち</span><span class="sum" id="sum-fuwa"></span><span class="chev"></span></summary>
       <div class="body">
         <div class="row"><span>ふわふわの強さ<button class="q" data-help="fuwa" title="説明を見る">?</button></span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
         <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
+        <label class="check"><input type="checkbox" data-key="clickSwing">クリックで腕を振る<button class="q" data-help="clickSwing" title="説明を見る">?</button></label>
         <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード<button class="q" data-help="sleep" title="説明を見る">?</button></label>
         <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
       </div>
@@ -1021,7 +1107,7 @@ const UI_HTML = `
   </aside>
 </div>`;
 
-const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段", fuwa: "%", sleepSec: "秒" };
+const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段", fuwa: "%", sleepSec: "秒", turnDeg: "°" };
 
 function startSettings() {
   document.body.insertAdjacentHTML("beforeend", UI_HTML);
@@ -1068,6 +1154,9 @@ function startSettings() {
     put("sum-look", `${cfg.facing === "right" ? "右" : "左"}向き ${cfg.facing === "right" ? cfg.angR : cfg.angL}°`);
     const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
     put("sum-move", modeBtn ? modeBtn.textContent : "");
+    $("kbdCard").style.display = Helper.kbd ? "" : "none";   // キーボードを読む版のときだけ出す
+    const kb = [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`].filter(Boolean);
+    put("sum-input", kb.length ? kb.join("・") : "使わない");
     const fw = cfg.fuwa > 0 && cfg.fuwaArm ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
     put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
     put("sum-blink", !(cfg.faceEye || []).length ? "眉毛・目が未設定" : cfg.blink ? `${cfg.blinkEvery}秒ごと` : "自動まばたきなし");
@@ -1185,6 +1274,9 @@ function startSettings() {
     breath: "呼吸のような、頭と胴体の小さな揺れの強さです。",
     smooth: "動きのなめらかさです。大きいほどゆっくり滑らかに、小さいほどきびきび動きます。",
     fuwa: "腕の揺れの大きさです。0% で止まります。",
+    kbdWalk: "W・A・S・D を押している間、その場で足と腕を振って歩きます。「A・D でその方向へ少し向く」を ON にすると、A・D を押している間だけ、今の向きから「向く角度」だけその方向を向き、離すと戻ります。",
+    kbdCrouch: "しゃがむキーを押している間、上半身を前に倒して低くなります。しゃがんだまま W・A・S・D を押すと、ゆっくり歩きます。マイクラの初期設定では、しゃがむのは Shift です。",
+    clickSwing: "マウスをクリックすると、キャラが右腕を振ります（左クリックは大きく、右クリックは小さく）。補助アプリは、ボタンを押した回数だけを数えます。どこを押したかは読みません。OFF にすると数えません。",
     sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
     blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
     blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",

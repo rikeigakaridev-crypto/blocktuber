@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -223,7 +224,78 @@ type hub struct {
 	store   *store
 }
 
-func newHub(s *store) *hub { return &hub{clients: map[*client]bool{}, store: s} }
+func newHub(s *store) *hub {
+	if st := s.get(); len(st) > 0 { // 保存してある設定どおりに、クリックを数えるかどうかを決める
+		var m struct {
+			Cfg json.RawMessage `json:"cfg"`
+		}
+		if json.Unmarshal(st, &m) == nil {
+			applyCfg(m.Cfg)
+		}
+	}
+	return &hub{clients: map[*client]bool{}, store: s}
+}
+
+// ---------------------------------------------------------------------
+// クリックで腕を振る：マウスのボタンを押した回数だけを数える
+// （設定の「クリックで腕を振る」が ON のときだけ。どこを押したか・何を押したかは読まない）
+// ---------------------------------------------------------------------
+
+var (
+	clickOn int32 = 1 // 設定が無いときは ON（初期値）
+
+	// キーボードを読む版（-tags keyboard、keys_windows.go）だけで設定される。通常版では false／nil のまま
+	keyboardBuild bool
+	keyFields     func() string                        // マウスの情報に足して送る項目（`,"k":1` の形）
+	setKeyGroups  func(walk, jump bool, crouch string) // 読むキーの種類（crouch：しゃがむキー "shift" / "ctrl"、"" = 読まない）
+	setKeyboard   func(on bool)                        // キーボードの読み取りを始める／止める
+	leftClicks    uint32
+	rightClicks   uint32
+)
+
+// 設定を受け取ったとき：「クリックで腕を振る」の ON／OFF だけを見る
+func applyCfg(cfg json.RawMessage) {
+	var c struct {
+		ClickSwing *bool   `json:"clickSwing"`
+		KbdWalk    bool    `json:"kbdWalk"`
+		KbdJump    bool    `json:"kbdJump"`
+		KbdCrouch  bool    `json:"kbdCrouch"`
+		CrouchKey  *string `json:"crouchKey"`
+	}
+	if len(cfg) == 0 || json.Unmarshal(cfg, &c) != nil {
+		return
+	}
+	v := int32(1)
+	if c.ClickSwing != nil && !*c.ClickSwing {
+		v = 0
+	}
+	atomic.StoreInt32(&clickOn, v)
+	// キーボードを読む版だけ：ON にした種類のキーがあるときだけキーボードを読む
+	if setKeyGroups != nil && setKeyboard != nil {
+		crouch := ""
+		if c.KbdCrouch {
+			crouch = "shift" // 初期値（マイクラの初期設定に合わせる）
+			if c.CrouchKey != nil && *c.CrouchKey == "ctrl" {
+				crouch = "ctrl"
+			}
+		}
+		setKeyGroups(c.KbdWalk, c.KbdJump, crouch)
+		setKeyboard(c.KbdWalk || c.KbdJump || crouch != "")
+	}
+}
+
+// マウスのボタン（Raw Input の usButtonFlags）：左を押した = 0x0001、右を押した = 0x0004
+func countClicks(flags uint16) {
+	if atomic.LoadInt32(&clickOn) == 0 {
+		return
+	}
+	if flags&0x0001 != 0 {
+		atomic.AddUint32(&leftClicks, 1)
+	}
+	if flags&0x0004 != 0 {
+		atomic.AddUint32(&rightClicks, 1)
+	}
+}
 
 // 接続数（表示ページ・設定ページ）
 func (h *hub) counts() (views, settings int) {
@@ -273,7 +345,7 @@ func (h *hub) remove(c *client) {
 func (h *hub) sendStatus(to *client) {
 	views, _ := h.counts()
 	ver, _ := json.Marshal(version)
-	msg := []byte(fmt.Sprintf(`{"t":"st","views":%d,"ver":%s}`, views, ver))
+	msg := []byte(fmt.Sprintf(`{"t":"st","views":%d,"ver":%s,"kbd":%t}`, views, ver, keyboardBuild))
 	if to != nil {
 		if to.send(msg) != nil {
 			h.remove(to)
@@ -308,6 +380,7 @@ func (h *hub) readLoop(c *client, r *bufio.Reader) {
 		}
 		state, _ := json.Marshal(map[string]any{"cfg": m.Cfg, "skin": m.Skin})
 		h.store.set(state)
+		applyCfg(m.Cfg)
 		h.broadcast(data, "view")
 		if extCfg != nil {
 			extCfg(m.Cfg)
@@ -412,11 +485,18 @@ func pump(h *hub, input inputSource) {
 	defer tick.Stop()
 	lastSent := time.Time{}
 	lastShow := false
+	var lastL, lastR uint32
+	lastKeys := ""
 	for range tick.C {
 		dx, dy := input.takeDelta()
 		show, cx, cy := input.cursor()
+		lc, rc := atomic.LoadUint32(&leftClicks), atomic.LoadUint32(&rightClicks)
+		keys := ""
+		if keyFields != nil {
+			keys = keyFields()
+		}
 		now := time.Now()
-		quiet := dx == 0 && dy == 0 && show == lastShow
+		quiet := dx == 0 && dy == 0 && show == lastShow && lc == lastL && rc == lastR && keys == lastKeys
 		if quiet && (!show || now.Sub(lastSent) < 100*time.Millisecond) && now.Sub(lastSent) < time.Second {
 			continue
 		}
@@ -424,10 +504,16 @@ func pump(h *hub, input inputSource) {
 		if show {
 			cur = 1
 		}
-		msg := fmt.Sprintf(`{"t":"m","dx":%d,"dy":%d,"cur":%d,"cx":%.4f,"cy":%.4f}`, dx, dy, cur, cx, cy)
+		clicks := ""
+		if atomic.LoadInt32(&clickOn) != 0 {
+			clicks = fmt.Sprintf(`,"lc":%d,"rc":%d`, lc, rc) // クリックの回数（表示ページは増えた分だけ腕を振る）
+		}
+		msg := fmt.Sprintf(`{"t":"m","dx":%d,"dy":%d,"cur":%d,"cx":%.4f,"cy":%.4f%s%s}`, dx, dy, cur, cx, cy, clicks, keys)
 		h.broadcast([]byte(msg), "")
 		lastSent = now
 		lastShow = show
+		lastL, lastR = lc, rc
+		lastKeys = keys
 	}
 }
 

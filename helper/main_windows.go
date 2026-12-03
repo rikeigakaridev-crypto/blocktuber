@@ -202,12 +202,17 @@ var (
 func onRawInput(lParam uintptr) {
 	size := uint32(len(rawBuf))
 	r, _, _ := pGetRawInputData.Call(lParam, ridInput, uintptr(unsafe.Pointer(&rawBuf[0])), uintptr(unsafe.Pointer(&size)), 24)
-	if int32(r) <= 0 || size < 44 {
+	if int32(r) <= 0 || size < 40 {
 		return
 	}
-	if *(*uint32)(unsafe.Pointer(&rawBuf[0])) != rimTypeMouse {
+	if *(*uint32)(unsafe.Pointer(&rawBuf[0])) == rimTypeKbd {
+		onRawKey(rawBuf) // キーボードを読む版だけ。決めたキー以外はこの中で捨てる（通常版は何もしない）
 		return
 	}
+	if *(*uint32)(unsafe.Pointer(&rawBuf[0])) != rimTypeMouse || size < 44 {
+		return
+	}
+	countClicks(*(*uint16)(unsafe.Pointer(&rawBuf[28]))) // ボタンを押した回数だけ（設定が OFF なら数えない）
 	if *(*uint16)(unsafe.Pointer(&rawBuf[24]))&1 != 0 { // 絶対座標（ペンタブ・リモート操作など）は無視
 		return
 	}
@@ -256,6 +261,9 @@ func wndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 	switch m {
 	case wmInput:
 		onRawInput(lParam)
+	case wmSetKeyboard:
+		applyKeyboard(hwnd, wParam != 0)
+		return 0
 	case wmCommand:
 		switch wParam & 0xffff {
 		case idOpen:
@@ -461,6 +469,7 @@ func runSmallWindow(hInst uintptr) {
 		messageBox("マウスの読み取りを開始できませんでした。", mbIconError)
 		return
 	}
+	startKeyboardIfWanted(hwnd)
 
 	pShowWindow.Call(hwnd, 5) // SW_SHOW
 	pUpdateWindow.Call(hwnd)

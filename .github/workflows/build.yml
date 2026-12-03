@@ -41,17 +41,22 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go vet ./...
+          go vet -tags keyboard ./...
+          # 通常版：キーボードを一切読まない
           go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=${{ steps.ver.outputs.version }}" -o ../dist/blocktuber.exe .
+          # キーボードを読む版：設定で ON にした種類のキー（W・A・S・D、スペース、しゃがむキー）だけを読む
+          go build -tags keyboard -trimpath -ldflags "-H windowsgui -s -w -X main.version=${{ steps.ver.outputs.version }}" -o ../dist/blocktuber-keyboard.exe .
 
       - name: Checksum
         working-directory: dist
-        run: sha256sum blocktuber.exe > SHA256SUMS.txt
+        run: sha256sum blocktuber.exe blocktuber-keyboard.exe > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: blocktuber-${{ steps.ver.outputs.version }}
           path: |
             dist/blocktuber.exe
+            dist/blocktuber-keyboard.exe
             dist/SHA256SUMS.txt
 
       - name: Release
@@ -62,12 +67,15 @@ jobs:
         run: |
           cat > notes.md <<'EOF'
           ## ダウンロード
-          下の **blocktuber.exe** をダウンロードしてください。使い方は [README](https://github.com/${{ github.repository }}#readme) を見てください。
+          使い方は [README](https://github.com/${{ github.repository }}#readme) を見てください。下のどちらか 1 つをダウンロードします。
+
+          - **blocktuber.exe**：通常版。**キーボードの入力は一切読みません。** 迷ったらこちら。
+          - **blocktuber-keyboard.exe**：キーボードで動かせる版。W・A・S・D で歩く、スペースでジャンプ、Shift（または Ctrl）でしゃがむ。**設定で ON にした種類のキーだけ**を読み、ほかのキーは読まずに捨てます。
 
           - 初回起動時に「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押してください（署名のない個人製アプリのため）。
           - SHA256SUMS.txt は、ダウンロードしたファイルが壊れていないかを確かめるためのものです（通常は不要です）。
 
           NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
           EOF
-          gh release create "$TAG" dist/blocktuber.exe dist/SHA256SUMS.txt \
+          gh release create "$TAG" dist/blocktuber.exe dist/blocktuber-keyboard.exe dist/SHA256SUMS.txt \
             --title "BlockTuber $TAG" --notes-file notes.md --verify-tag
