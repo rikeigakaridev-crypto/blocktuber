@@ -303,7 +303,8 @@ function pushAabbFace(out, lo, hi, dir, uv) {
 }
 
 // 2層目を「ピクセルごとのブロック」にする（ピクセルごとに厚みを付ける）
-function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1) {
+// up：上の端の段を、上へ伸ばす長さ（upFaces の面だけ）。足の付け根を胴体の中まで伸ばすのに使う
+function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1, up = 0, upFaces = []) {
   const half = tex.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]);
   const neg = d => d.map(x => -x);
   for (const [name, F] of Object.entries(FACE_DEFS)) {
@@ -320,7 +321,7 @@ function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1) {
         return nb && !skip.includes(nb) ? T : 0;
       };
       const uLo = edge("u0", i === 0), uHi = edge("u1", i === fw - 1);
-      const vLo = edge("v0", j === 0), vHi = edge("v1", j === fh - 1);
+      const vLo = edge("v0", j === 0) + (j === 0 && upFaces.includes(name) ? up : 0), vHi = edge("v1", j === fh - 1);
       const base = add(add(corner, F.ua, i * sp), F.va, j * sp);
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (const su of [-uLo, sp + uHi]) for (const sv of [-vLo, sp + vHi]) for (const sn of [0, T]) {
@@ -435,9 +436,30 @@ class SkinRig {
     for (const [name, [tex, uv, ov, inf, skip]] of Object.entries(defs)) {
       const out = [];
       pushBox(out, tex, tex, uv[0], uv[1]);
+      // 足の付け根：足を振ると上の端が胴体の下からはみ出し、内側（足の上面）が切れ目のように見える。
+      // 足の上の端を胴体の中まで HIP だけ伸ばしておく（前後・横の面は一番上の段の絵を伸ばす）。立っているときは胴体の中に隠れる。
+      // 横幅は細くして（3.6）、胴体の横の面から離す
+      const leg = name === "legR" || name === "legL", HIP = 0.5;
+      if (leg) {
+        const ext = [];
+        pushBox(ext, [3.6, HIP, 4], [4, 1, 4], uv[0], uv[1]);
+        for (let k = 1; k < ext.length; k += 8) ext[k] += 6 + HIP / 2 - 0.01;
+        // 伸ばした部分の上面は、足の上面の絵ではなく前の面の一番上の段の絵にする（振ったときに見えても色がつながるように）
+        // 足そのものの上面（out の最初の箱の上面）も同じ絵にする（伸ばした部分を細くしたので、両横に少し見えることがあるため）
+        for (let q = 0; q < 6; q++) for (const o of [3, 4]) { ext[4 * 48 + q * 8 + o] = ext[q * 8 + o]; out[4 * 48 + q * 8 + o] = ext[q * 8 + o]; }
+        out.push(...ext);
+      }
       if (c.overlay) {
-        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip, R);
-        else pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
+        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip, R, leg ? HIP : 0, ["front", "back"]);
+        else {
+          pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
+          if (leg) {   // 2層目も、前後の面を胴体の中まで伸ばす（横幅は胴体の2層目から出ないよう少し細く）
+            const ext = [];
+            pushBox(ext, [4 + inf * 2 - 0.08, HIP, 4 + inf * 2], [4, 1, 4], ov[0], ov[1]);
+            for (let k = 1; k < ext.length; k += 8) ext[k] += 6 + inf + HIP / 2 - 0.01;
+            out.push(...ext);
+          }
+        }
       }
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -698,9 +720,9 @@ class Motion {
       yaw: this.cur.yaw,
       pitch: this.cur.pitch + s * 1.5 * amp + x.pitch,
       roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp + x.roll,   // ゆっくりした首の揺れ
-      // 歩いて足を振っている間と、しゃがんでいる間は、体の回りが 1° 未満なら 0° にする。足の上端の角が胴体に入り込むので、
-      // 体がほんの少しだけ回ると、胴体と足の横向きの壁がほぼ平行のまま交差してちらつくため
-      bodyYaw: x.legMoving && Math.abs(this.cur.yaw * c.follow / 100) < 1 ? 0 : this.cur.yaw * c.follow / 100,
+      // 体の回りが 1° 未満なら 0° にする。足の付け根は胴体の中まで伸ばしてあるので、体がほんの少しだけ回ると、
+      // 胴体と足の横向きの面・壁がほぼ平行のまま交差してちらつくため（1° は画面上で 1 ピクセルほどの差）
+      bodyYaw: Math.abs(this.cur.yaw * c.follow / 100) < 1 ? 0 : this.cur.yaw * c.follow / 100,
       lift: (s + 1) * 0.013 * amp,   // 胴体の伸び（割合）
       arm: Math.max(0.5, c.armSpread + (s + 1) * 1.6 * amp),   // 完全に真下だと腕と胴体の面が平行に重なるので、最低0.5度は開く
       up: x.up, legR: x.legR, legL: x.legL, armSwR: x.armSwR, armSwL: x.armSwL, armZR: x.armZR, armZL: x.armZL,
@@ -711,7 +733,7 @@ class Motion {
   // ふわふわ（体全体の上下・腕の揺れ）と、寝落ち（首のこくり・Zzz・起きたときの跳ね）
   extra(now, c) {
     const t = now / 1000, F = (c.fuwa ?? 50) / 100, e = this.exState(now);
-    const out = { up: 0, legR: 0, legL: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0, crouch: 0, turn: 0, legMoving: false };
+    const out = { up: 0, legR: 0, legL: 0, armSwR: 0, armSwL: 0, armZR: 0, armZL: 0, roll: 0, pitch: 0, crouch: 0, turn: 0 };
     const dt = Math.min(0.1, Math.max(0, (now - (e.at ?? now)) / 1000)); e.at = now;
 
     // キーボードで動かす（キーボードを読む版だけ。補助アプリは ON にした種類のキーしか送らないが、念のためこちらでも設定どおりに絞る）
@@ -732,7 +754,6 @@ class Motion {
     const step = Math.sin(e.phase) * 30 * e.walk * (1 - 0.4 * out.crouch);
     out.legR += step; out.legL -= step; out.armSwR -= step * 0.8; out.armSwL += step * 0.8;
     out.up += Math.abs(Math.sin(e.phase)) * 0.5 * e.walk * (1 - out.crouch);
-    out.legMoving = e.walk > 0.01 || out.crouch > 0;   // 足の上端が胴体に入り込む姿勢（歩く・しゃがむ）
     // ジャンプ：スペースを押した瞬間に小さく跳ねる
     const space = (keys & 16) !== 0;
     if (space && !e.space && now - e.jumpAt > 450) e.jumpAt = now;
