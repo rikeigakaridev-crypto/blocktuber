@@ -1078,7 +1078,8 @@ const UI_HTML = `
         <label class="check"><input type="checkbox" data-key="kbdCrouch">しゃがむ<button class="q" data-help="kbdCrouch" title="説明を見る">?</button></label>
         <div class="row two" style="margin-left:22px"><span>しゃがむキー</span>
           <div class="seg" data-key="crouchKey"><button data-v="shift">Shift</button><button data-v="ctrl">Ctrl</button></div></div>
-        <p class="note" style="margin:6px 0 0">ON にした種類のキーだけを補助アプリが読みます。ほかのキーは読まずに捨て、記録や送信もしません。</p>
+        <p class="note" style="margin:6px 0 0">ON にした種類のキーだけを補助アプリが読みます。ほかのキーは読まずに捨て、記録や送信もしません。<button class="q" data-help="kbdRisk" title="説明を見る">?</button></p>
+        <p class="note" style="margin:4px 0 0;color:#f0a040">⚠ ゲームによってはチートを疑われたり、RTA の記録申請が通らなかったりする可能性があります。</p>
         </div>
       </div>
     </details>
@@ -1303,6 +1304,7 @@ function startSettings() {
     breath: "呼吸のような、頭と胴体の小さな揺れの強さです。",
     smooth: "動きのなめらかさです。大きいほどゆっくり滑らかに、小さいほどきびきび動きます。",
     fuwa: "腕の揺れの大きさです。0% で止まります。",
+    kbdRisk: "キーボードを読む版は、ほかのアプリを使っている間のキー入力を読むしくみです（読むのは、ON にした種類のキーが押されているかどうかだけです）。そのため、ウイルス対策ソフトに怪しいと判断されたり、ゲームによってはチート対策にチートを疑われたり、RTA（スピードラン）の記録申請が通らなかったりする可能性があります。強いチート対策があるオンラインゲームや、記録を申請する走りでは使わないでください。心配な場合は、キーボードを一切読まない通常版（blocktuber.exe）を使ってください。",
     kbdWalk: "W・A・S・D を押している間、その場で足と腕を振って歩きます。「A・D でその方向へ少し向く」を ON にすると、A・D を押している間だけ、今の向きから「向く角度」だけその方向を向き、離すと戻ります。",
     kbdCrouch: "しゃがむキーを押している間、上半身を前に倒して低くなります。しゃがんだまま W・A・S・D を押すと、ゆっくり歩きます。マイクラの初期設定では、しゃがむのは Shift です。",
     clickSwing: "マウスをクリックすると、キャラが右腕を振ります（左クリックは大きく、右クリックは小さく）。押し続けている間は、振り続けます。補助アプリは、ボタンを押した回数と、押し続けているかどうかだけを読みます。どこを押したかは読みません。OFF にすると数えません。",
