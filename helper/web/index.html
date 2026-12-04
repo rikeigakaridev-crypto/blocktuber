@@ -148,6 +148,7 @@ const DEFAULTS = {
   sleep: true,         // 寝落ちモード：しばらくマウスを動かさないと眠る（マウス連動・外部入力のモードだけ）
   sleepSec: 60,        // 寝るまでの時間（秒）
   clickSwing: false,   // クリックで腕を振る（補助アプリはボタンを押した回数だけを数える）
+  swingArm: "right",   // クリックで振る腕：right | left（キャラから見た左右。キャラの右腕は、こちらを向いたキャラの画面の左側）
   // キーボードで動かす（キーボードを読む版 blocktuber-keyboard.exe だけで使える）。ON にした種類のキーだけを補助アプリが読む
   kbdWalk: false,      // W・A・S・D で歩く
   kbdTurn: false,      // 歩くとき、A・D を押している間はその方向へ少し向く（離すと元の向き）
@@ -759,7 +760,11 @@ class Motion {
     };
     click("lc", 75, 1); click("rc", 40, 2);
     e.swings = e.swings.filter(w => now - w.at < 300).slice(-2);
-    for (const w of e.swings) { const h = Math.sin(Math.PI * (now - w.at) / 300); out.armSwR += h * w.amp; out.armZR += h * 6; }
+    const leftArm = c.swingArm === "left";   // 振る腕（キャラから見た左右）
+    for (const w of e.swings) {
+      const h = Math.sin(Math.PI * (now - w.at) / 300);
+      if (leftArm) { out.armSwL += h * w.amp; out.armZL += h * 6; } else { out.armSwR += h * w.amp; out.armZR += h * 6; }
+    }
     // 寝落ち：首がこくりこくり（ゆっくり下がって、ときどきカクッと戻る）、少し首をかしげ、腕の力が抜ける
     const sl = e.sleep;
     if (sl > 0.001) {
@@ -1052,6 +1057,8 @@ const UI_HTML = `
       <summary><span class="ico">🎮</span><span class="ttl">操作に合わせた動き</span><span class="sum" id="sum-input"></span><span class="chev"></span></summary>
       <div class="body">
         <label class="check"><input type="checkbox" data-key="clickSwing">クリックで腕を振る<button class="q" data-help="clickSwing" title="説明を見る">?</button></label>
+        <div class="row two" style="margin-left:22px"><span>振る腕</span>
+          <div class="seg" data-key="swingArm"><button data-v="right">右腕</button><button data-v="left">左腕</button></div></div>
         <div id="kbdBox" style="display:none">
         <div class="subhead">キーボード</div>
         <label class="check"><input type="checkbox" data-key="kbdWalk">W・A・S・D で歩く<button class="q" data-help="kbdWalk" title="説明を見る">?</button></label>
@@ -1168,7 +1175,7 @@ function startSettings() {
     const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
     put("sum-move", modeBtn ? modeBtn.textContent : "");
     $("kbdBox").style.display = Helper.kbd ? "" : "none";   // キーボードの項目は、キーボードを読む版のときだけ出す
-    const kb = [cfg.clickSwing && "クリック"].concat(Helper.kbd ? [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`] : []).filter(Boolean);
+    const kb = [cfg.clickSwing && `クリック(${cfg.swingArm === "left" ? "左腕" : "右腕"})`].concat(Helper.kbd ? [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`] : []).filter(Boolean);
     put("sum-input", kb.length ? kb.join("・") : "使わない");
     const fw = cfg.fuwa > 0 && cfg.fuwaArm ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
     put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
@@ -1290,7 +1297,7 @@ function startSettings() {
     kbdRisk: "キーボードを読む版は、ほかのアプリを使っている間のキー入力を読むしくみです（読むのは、ON にした種類のキーが押されているかどうかだけです）。そのため、ウイルス対策ソフトに怪しいと判断されたり、ゲームによってはチート対策にチートを疑われたり、RTA（スピードラン）の記録申請が通らなかったりする可能性があります。強いチート対策があるオンラインゲームや、記録を申請する走りでは使わないでください。心配な場合は、キーボードを一切読まない通常版（blocktuber.exe）を使ってください。",
     kbdWalk: "W・A・S・D を押している間、その場で足と腕を振って歩きます。「A・D でその方向へ少し向く」を ON にすると、A・D を押している間だけ、今の向きから「向く角度」だけその方向を向き、離すと戻ります。",
     kbdCrouch: "しゃがむキーを押している間、上半身を前に倒して低くなります。しゃがんだまま W・A・S・D を押すと、ゆっくり歩きます。マイクラの初期設定では、しゃがむのは Shift です。",
-    clickSwing: "マウスをクリックすると、キャラが右腕を振ります（左クリックは大きく、右クリックは小さく）。押し続けている間は、振り続けます。補助アプリは、ボタンを押した回数と、押し続けているかどうかだけを読みます。どこを押したかは読みません。OFF にすると数えません。",
+    clickSwing: "マウスをクリックすると、キャラが腕を振ります（左クリックは大きく、右クリックは小さく）。振る腕は「振る腕」で選べます（キャラから見た左右。こちらを向いたキャラの右腕は、画面の左側にあります）。押し続けている間は、振り続けます。補助アプリは、ボタンを押した回数と、押し続けているかどうかだけを読みます。どこを押したかは読みません。OFF にすると数えません。",
     sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
     blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
     blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",
