@@ -75,7 +75,6 @@ jobs:
 
           - 初回起動時に「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押してください（署名のない個人製アプリのため）。
           - SHA256SUMS.txt は、ダウンロードしたファイルが壊れていないかを確かめるためのものです（通常は不要です）。
-          - [Code signing policy](https://github.com/${{ github.repository }}/blob/main/docs/CODE_SIGNING_POLICY.md)：Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（申請中。承認されるまでのリリースは署名なしです）
 
           NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
           EOF

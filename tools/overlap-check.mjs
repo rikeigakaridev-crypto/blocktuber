@@ -39,10 +39,18 @@ await page.addInitScript(() => {
   // 描画に渡る頂点データとパーツの行列を横取りする
   const proto = WebGLRenderingContext.prototype;
   window.__bufs = []; window.__mats = [];
-  const bd = proto.bufferData;
-  proto.bufferData = function (t, d, u) { if (d instanceof Float32Array) __bufs.push(d); return bd.call(this, t, d, u); };
+  const bd = proto.bufferData, bb = proto.bindBuffer, dataOf = new WeakMap();
+  proto.bindBuffer = function (t, b) { this.__cur = b; return bb.call(this, t, b); };
+  proto.bufferData = function (t, d, u) { if (d instanceof Float32Array) { __bufs.push(d); dataOf.set(this.__cur, d); } return bd.call(this, t, d, u); };
   const um = proto.uniformMatrix4fv;
-  proto.uniformMatrix4fv = function (l, tr, m) { __mats.push(Array.from(m)); return um.call(this, l, tr, m); };
+  proto.uniformMatrix4fv = function (l, tr, m) { __mats.push(Array.from(m)); this.__lastM = Array.from(m); return um.call(this, l, tr, m); };
+  // 1コマで描いたもの（頂点データと行列の組）を、描いた順に記録する。gl.clear がコマの始まり
+  // （6 パーツのほか、足を大きく振ったときは付け根の扇も描くので、数は決まっていない）
+  window.__frame = [];
+  const cl = proto.clear;
+  proto.clear = function (b) { window.__frame = []; return cl.call(this, b); };
+  const da = proto.drawArrays;
+  proto.drawArrays = function (m, f, n) { __frame.push({ data: dataOf.get(this.__cur), m: this.__lastM }); return da.call(this, m, f, n); };
   // 補助アプリへは何も送らない
   WebSocket.prototype.send = function () {};
 
@@ -50,14 +58,14 @@ await page.addInitScript(() => {
   window.__countFrame = async bufs => {
     __mats.length = 0;
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const ms = __mats.slice(-6);     // 1フレーム = 投影1つ + パーツ6つ
+    const draws = __frame.slice();   // 今のコマで描いたもの（右足・左足・胴体・右腕・左腕・頭、そのあと付け根の扇）
     const tf = (m, p) => [0, 1, 2].map(r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
     const tn = (m, n) => [0, 1, 2].map(r => m[r] * n[0] + m[4 + r] * n[1] + m[8 + r] * n[2]);
     const quads = [];
-    bufs.forEach((b, pi) => {
+    draws.forEach(({ data: b, m }, pi) => {
       for (let q = 0; q < b.length / 48; q++) {
-        const o = q * 48, V = [0, 1, 2, 5].map(k => tf(ms[pi], [b[o + k * 8], b[o + k * 8 + 1], b[o + k * 8 + 2]]));
-        const n = tn(ms[pi], [b[o + 5], b[o + 6], b[o + 7]]);
+        const o = q * 48, V = [0, 1, 2, 5].map(k => tf(m, [b[o + k * 8], b[o + k * 8 + 1], b[o + k * 8 + 2]]));
+        const n = tn(m, [b[o + 5], b[o + 6], b[o + 7]]);
         const L = Math.hypot(...n), nn = n.map(v => v / L);
         quads.push({ part: pi, V, n: nn, d: nn[0] * V[0][0] + nn[1] * V[0][1] + nn[2] * V[0][2] });
       }
@@ -103,7 +111,7 @@ await page.addInitScript(() => {
       if (R.length >= 3) R = halfPlane(R, cu, cv, c0 + 0.002);   // 距離 >= -0.002
       return R.length >= 3 && Math.abs(area(R)) >= 0.01;
     };
-    const names = ["右足", "左足", "胴体", "右腕", "左腕", "頭"];
+    const names = ["右足", "左足", "胴体", "右腕", "左腕", "頭"].concat(draws.slice(6).map(() => "足の付け根の扇"));
     let bad = 0; const ex = [];
     for (let i = 0; i < quads.length; i++) for (let j = i + 1; j < quads.length; j++) {
       const A = quads[i], B = quads[j];

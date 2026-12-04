@@ -242,7 +242,7 @@ func newHub(s *store) *hub {
 // ---------------------------------------------------------------------
 
 var (
-	clickOn int32 = 1 // 設定が無いときは ON（初期値）
+	clickOn int32 // 設定が無いときは OFF（初期値）。設定で ON にしたときだけ数える
 
 	// キーボードを読む版（-tags keyboard、keys_windows.go）だけで設定される。通常版では false／nil のまま
 	keyboardBuild bool
@@ -251,8 +251,26 @@ var (
 	setKeyboard   func(on bool)                        // キーボードの読み取りを始める／止める
 	leftClicks    uint32
 	rightClicks   uint32
-	buttonsHeld   uint32 // 押し続けているボタン（1 = 左、2 = 右）。押し続けている間、腕を振り続けるため
+	buttonsHeld   uint32                   // 押し続けているボタン（1 = 左、2 = 右）。押し続けている間、腕を振り続けるため
+	stillHeld     func(mask uint32) uint32 // 押し続けている印のうち、本当に今も押されているボタンだけを返す（Windows だけ）
 )
+
+// 押し続けている印を、実際のボタンの状態と合わせる（「離した」の知らせが届かなかったときに、振り続けないように）
+func checkHeld() {
+	if stillHeld == nil {
+		return
+	}
+	for {
+		old := atomic.LoadUint32(&buttonsHeld)
+		if old == 0 {
+			return
+		}
+		nw := stillHeld(old)
+		if nw == old || atomic.CompareAndSwapUint32(&buttonsHeld, old, nw) {
+			return
+		}
+	}
+}
 
 // 設定を受け取ったとき：「クリックで腕を振る」の ON／OFF だけを見る
 func applyCfg(cfg json.RawMessage) {
@@ -266,9 +284,10 @@ func applyCfg(cfg json.RawMessage) {
 	if len(cfg) == 0 || json.Unmarshal(cfg, &c) != nil {
 		return
 	}
-	v := int32(1)
-	if c.ClickSwing != nil && !*c.ClickSwing {
-		v = 0
+	v := int32(0)
+	if c.ClickSwing != nil && *c.ClickSwing {
+		v = 1
+	} else {
 		atomic.StoreUint32(&buttonsHeld, 0)
 	}
 	atomic.StoreInt32(&clickOn, v)
@@ -514,6 +533,7 @@ func pump(h *hub, input inputSource) {
 	for range tick.C {
 		dx, dy := input.takeDelta()
 		show, cx, cy := input.cursor()
+		checkHeld()
 		lc, rc, held := atomic.LoadUint32(&leftClicks), atomic.LoadUint32(&rightClicks), atomic.LoadUint32(&buttonsHeld)
 		keys := ""
 		if keyFields != nil {

@@ -41,6 +41,7 @@ var (
 	pRegisterRawInputDevices = user32.NewProc("RegisterRawInputDevices")
 	pGetRawInputData         = user32.NewProc("GetRawInputData")
 	pGetCursorInfo           = user32.NewProc("GetCursorInfo")
+	pGetAsyncKeyState        = user32.NewProc("GetAsyncKeyState")
 	pGetSystemMetrics        = user32.NewProc("GetSystemMetrics")
 	pLoadIconW               = user32.NewProc("LoadIconW")
 	pLoadImageW              = user32.NewProc("LoadImageW")
@@ -199,6 +200,25 @@ var (
 	lastViews        = -1
 )
 
+// 押し続けている印があるボタンが、本当に今も押されているか確かめる（マウスの左右のボタンだけ。キーボードは見ない）。
+// 「離した」の知らせが届かないことがあり（別のウィンドウを押したときなど）、そのままだと腕を振り続けてしまうため
+func init() {
+	stillHeld = func(mask uint32) uint32 {
+		const vkLButton, vkRButton = 0x01, 0x02
+		if mask&1 != 0 {
+			if r, _, _ := pGetAsyncKeyState.Call(vkLButton); r&0x8000 == 0 {
+				mask &^= 1
+			}
+		}
+		if mask&2 != 0 {
+			if r, _, _ := pGetAsyncKeyState.Call(vkRButton); r&0x8000 == 0 {
+				mask &^= 2
+			}
+		}
+		return mask
+	}
+}
+
 func onRawInput(lParam uintptr) {
 	size := uint32(len(rawBuf))
 	r, _, _ := pGetRawInputData.Call(lParam, ridInput, uintptr(unsafe.Pointer(&rawBuf[0])), uintptr(unsafe.Pointer(&size)), 24)
@@ -213,7 +233,7 @@ func onRawInput(lParam uintptr) {
 		return
 	}
 	countClicks(*(*uint16)(unsafe.Pointer(&rawBuf[28]))) // ボタンを押した回数だけ（設定が OFF なら数えない）
-	if *(*uint16)(unsafe.Pointer(&rawBuf[24]))&1 != 0 { // 絶対座標（ペンタブ・リモート操作など）は無視
+	if *(*uint16)(unsafe.Pointer(&rawBuf[24]))&1 != 0 {  // 絶対座標（ペンタブ・リモート操作など）は無視
 		return
 	}
 	atomic.AddInt32(&input.dx, *(*int32)(unsafe.Pointer(&rawBuf[36])))

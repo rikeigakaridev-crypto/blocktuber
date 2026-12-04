@@ -147,10 +147,10 @@ const DEFAULTS = {
   fuwaArm: true,       // 腕がふんわり揺れる
   sleep: true,         // 寝落ちモード：しばらくマウスを動かさないと眠る（マウス連動・外部入力のモードだけ）
   sleepSec: 60,        // 寝るまでの時間（秒）
-  clickSwing: true,    // クリックで腕を振る（補助アプリはボタンを押した回数だけを数える）
+  clickSwing: false,   // クリックで腕を振る（補助アプリはボタンを押した回数だけを数える）
   // キーボードで動かす（キーボードを読む版 blocktuber-keyboard.exe だけで使える）。ON にした種類のキーだけを補助アプリが読む
   kbdWalk: false,      // W・A・S・D で歩く
-  kbdTurn: true,       // 歩くとき、A・D を押している間はその方向へ少し向く（離すと元の向き）
+  kbdTurn: false,      // 歩くとき、A・D を押している間はその方向へ少し向く（離すと元の向き）
   turnDeg: 10,         // A・D で今の向きから足す角度
   kbdJump: false,      // スペースでジャンプ
   kbdCrouch: false,    // 押している間しゃがむ（しゃがんだまま歩くとゆっくり）
@@ -303,8 +303,7 @@ function pushAabbFace(out, lo, hi, dir, uv) {
 }
 
 // 2層目を「ピクセルごとのブロック」にする（ピクセルごとに厚みを付ける）
-// up：上の端の段を、上へ伸ばす長さ（upFaces の面だけ）。足の付け根を胴体の中まで伸ばすのに使う
-function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1, up = 0, upFaces = []) {
+function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1) {
   const half = tex.map(s => s / 2), f = boxFaces(u, v, tex[0], tex[1], tex[2]);
   const neg = d => d.map(x => -x);
   for (const [name, F] of Object.entries(FACE_DEFS)) {
@@ -321,7 +320,7 @@ function pushVoxelLayer(out, tex, u, v, alphaAt, T, skip, R = 1, up = 0, upFaces
         return nb && !skip.includes(nb) ? T : 0;
       };
       const uLo = edge("u0", i === 0), uHi = edge("u1", i === fw - 1);
-      const vLo = edge("v0", j === 0) + (j === 0 && upFaces.includes(name) ? up : 0), vHi = edge("v1", j === fh - 1);
+      const vLo = edge("v0", j === 0), vHi = edge("v1", j === fh - 1);
       const base = add(add(corner, F.ua, i * sp), F.va, j * sp);
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (const su of [-uLo, sp + uHi]) for (const sv of [-vLo, sp + vHi]) for (const sn of [0, T]) {
@@ -423,9 +422,9 @@ class SkinRig {
     // [サイズ, 1層目uv, 2層目uv, 2層目のふくらみ, 立体化しない面（他パーツに接する面）]
     // ふくらみは隣同士で変える。足は胴体（0.27）より小さく（0.20／0.21）して、腰の横で足と胴体の側面の間に 0.03 以上のすき間を作る
     const defs = {
-      legR: [[4, 12, 4], [0, 16], [0, 32], 0.20, ["left", "top"]],
+      legR: [[4, 12, 4], [0, 16], [0, 32], 0.20, ["left"]],
       // 2層目のふくらみは隣同士で少しずつ変え、同じ平面に重ならないようにする
-      legL: [[4, 12, 4], [16, 48], [0, 48], 0.21, ["right", "top"]],
+      legL: [[4, 12, 4], [16, 48], [0, 48], 0.21, ["right"]],
       body: [[8, 12, 4], [16, 16], [16, 32], 0.27, ["top", "bottom"]],
       armR: [[aw, 12, 4], [40, 16], [40, 32], 0.25, []],
       armL: [[aw, 12, 4], [32, 48], [48, 48], 0.25, []],
@@ -436,36 +435,19 @@ class SkinRig {
     for (const [name, [tex, uv, ov, inf, skip]] of Object.entries(defs)) {
       const out = [];
       pushBox(out, tex, tex, uv[0], uv[1]);
-      // 足の付け根：足を振ると上の端が胴体の下からはみ出し、内側（足の上面）が切れ目のように見える。
-      // 足の上の端を胴体の中まで HIP だけ伸ばしておく（前後・横の面は一番上の段の絵を伸ばす）。立っているときは胴体の中に隠れる。
-      // 横幅は細くして（3.6）、胴体の横の面から離す
-      const leg = name === "legR" || name === "legL", HIP = 0.5;
-      if (leg) {
-        const ext = [];
-        pushBox(ext, [3.6, HIP, 4], [4, 1, 4], uv[0], uv[1]);
-        for (let k = 1; k < ext.length; k += 8) ext[k] += 6 + HIP / 2 - 0.01;
-        // 伸ばした部分の上面は、足の上面の絵ではなく前の面の一番上の段の絵にする（振ったときに見えても色がつながるように）
-        // 足そのものの上面（out の最初の箱の上面）も同じ絵にする（伸ばした部分を細くしたので、両横に少し見えることがあるため）
-        for (let q = 0; q < 6; q++) for (const o of [3, 4]) { ext[4 * 48 + q * 8 + o] = ext[q * 8 + o]; out[4 * 48 + q * 8 + o] = ext[q * 8 + o]; }
-        out.push(...ext);
-      }
       if (c.overlay) {
-        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip, R, leg ? HIP : 0, ["front", "back"]);
-        else {
-          pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
-          if (leg) {   // 2層目も、前後の面を胴体の中まで伸ばす（横幅は胴体の2層目から出ないよう少し細く）
-            const ext = [];
-            pushBox(ext, [4 + inf * 2 - 0.08, HIP, 4 + inf * 2], [4, 1, 4], ov[0], ov[1]);
-            for (let k = 1; k < ext.length; k += 8) ext[k] += 6 + inf + HIP / 2 - 0.01;
-            out.push(...ext);
-          }
-        }
+        if (c.layer3d) pushVoxelLayer(out, tex, ov[0], ov[1], alphaAt, T, skip, R);
+        else pushBox(out, tex.map(s => s + inf * 2), tex, ov[0], ov[1]);
       }
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
-      this.parts[name] = { buf, count: out.length / 8 };
+      this.parts[name] = this.makeBuf(out);
     }
+  }
+
+  makeBuf(out) {
+    const gl = this.gl, buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    return { buf, count: out.length / 8 };
   }
 
   // 頭の位置（画面座標）
@@ -557,14 +539,15 @@ class SkinRig {
     gl.uniform1i(L.uTex, 0);
     gl.uniform1f(L.uShade, c.shade === "shaded" ? 1 : 0);
     gl.uniformMatrix4fv(L.uPV, false, PV);
-    for (const [name, part] of Object.entries(this.parts)) {
+    const drawPart = (part, m) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, part.buf);
       gl.enableVertexAttribArray(L.aPos); gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 32, 0);
       gl.enableVertexAttribArray(L.aUV);  gl.vertexAttribPointer(L.aUV, 2, gl.FLOAT, false, 32, 12);
       gl.enableVertexAttribArray(L.aN);   gl.vertexAttribPointer(L.aN, 3, gl.FLOAT, false, 32, 20);
-      gl.uniformMatrix4fv(L.uM, false, mats[name]);
+      gl.uniformMatrix4fv(L.uM, false, m);
       gl.drawArrays(gl.TRIANGLES, 0, part.count);
-    }
+    };
+    for (const [name, part] of Object.entries(this.parts)) if (mats[name]) drawPart(part, mats[name]);
   }
 }
 
@@ -720,8 +703,8 @@ class Motion {
       yaw: this.cur.yaw,
       pitch: this.cur.pitch + s * 1.5 * amp + x.pitch,
       roll: this.cur.roll + Math.sin(t * 2 * Math.PI / 7.3) * 1.2 * amp + x.roll,   // ゆっくりした首の揺れ
-      // 体の回りが 1° 未満なら 0° にする。足の付け根は胴体の中まで伸ばしてあるので、体がほんの少しだけ回ると、
-      // 胴体と足の横向きの面・壁がほぼ平行のまま交差してちらつくため（1° は画面上で 1 ピクセルほどの差）
+      // 体の回りが 1° 未満なら 0° にする。体がほんの少しだけ回ると、胴体と足の面・壁が
+      // ほぼ平行のまま交差してちらつくことがあるため（1° は画面上で 1 ピクセルほどの差）
       bodyYaw: Math.abs(this.cur.yaw * c.follow / 100) < 1 ? 0 : this.cur.yaw * c.follow / 100,
       lift: (s + 1) * 0.013 * amp,   // 胴体の伸び（割合）
       arm: Math.max(0.5, c.armSpread + (s + 1) * 1.6 * amp),   // 完全に真下だと腕と胴体の面が平行に重なるので、最低0.5度は開く
@@ -745,7 +728,7 @@ class Motion {
     out.pitch += 28 * out.crouch * 0.75;
     // A・D：押している間は、今の向きからその方向へ少し向き、離すと戻る（両方押したときは戻る）
     const T = c.turnDeg ?? 10;
-    const want = c.kbdTurn === false ? 0 : (keys & 2) && !(keys & 8) ? -T : (keys & 8) && !(keys & 2) ? T : 0;
+    const want = !c.kbdTurn ? 0 : (keys & 2) && !(keys & 8) ? -T : (keys & 8) && !(keys & 2) ? T : 0;
     e.turn += (want - e.turn) * (1 - Math.exp(-9 * dt));
     out.turn = Math.abs(e.turn) < 0.05 ? 0 : e.turn;
     // 歩く：W・A・S・D を押している間、その場で足と腕を交互に振る。しゃがんでいるときは、ゆっくり小さく
@@ -770,8 +753,8 @@ class Motion {
     const click = (key, amp, bit) => {
       const n = Helper[key], next = key + "Next";
       if (n == null) return;
-      if (e[key] != null && n > e[key] && c.clickSwing !== false) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
-      else if (c.clickSwing !== false && Helper.connected && (Helper.mb & bit) && now >= (e[next] || 0)) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
+      if (e[key] != null && n > e[key] && c.clickSwing === true) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
+      else if (c.clickSwing === true && Helper.connected && (Helper.mb & bit) && now >= (e[next] || 0)) { e.swings.push({ at: now, amp }); e[next] = now + 300; }
       e[key] = n;
     };
     click("lc", 75, 1); click("rc", 40, 2);
