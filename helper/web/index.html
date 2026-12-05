@@ -34,6 +34,8 @@
   header.bar .spacer { flex: 1; }
   header.bar .flash { font-size: 12px; color: var(--accent); }
   header.bar .btn { width: auto; padding: 7px 14px; font-size: 13px; }
+  header.bar .lang { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+  header.bar .lang select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; }
   .app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 20px; }
   .preview-wrap { display: flex; flex-direction: column; gap: 10px; }
   .preview {
@@ -89,6 +91,10 @@
   .btn { width: 100%; border: 0; border-radius: 8px; padding: 10px; font: inherit; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
   .btn.sub { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 400; margin-top: 8px; }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .keypick { display: flex; gap: 6px; align-items: center; }
+  .keypick .keyname { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12.5px; text-align: center; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .keypick .keyname.wait { border-color: var(--accent); color: var(--accent); }
+  .keypick .btn { width: auto; margin: 0; padding: 6px 12px; flex: none; }
   .copied { font-size: 12px; color: var(--accent); min-height: 1.2em; margin-top: 6px; }
   .swatch { display: flex; align-items: center; gap: 8px; }
   .swatch i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
@@ -155,7 +161,8 @@ const DEFAULTS = {
   turnDeg: 10,         // A・D で今の向きから足す角度
   kbdJump: false,      // スペースでジャンプ
   kbdCrouch: false,    // 押している間しゃがむ（しゃがんだまま歩くとゆっくり）
-  crouchKey: "shift",  // しゃがむキー：shift | ctrl（マイクラの初期設定は Shift）
+  crouchKey: "shift",  // しゃがむキー：shift | ctrl | vk<仮想キーコード>（設定画面で押したキー）| xb1（マウスの戻る）| xb2（進む）。マイクラの初期設定は Shift
+  crouchKeyName: "",   // vk<番号> のとき、押したキーの表示名（名前の表に無いキー用）
 };
 
 // 追加機能：/ext.js が window.BTExt に置くもの（すべて省略可）
@@ -209,7 +216,7 @@ async function normalizeSkin(src) {
   const im = await loadImage(src);
   const W = im.width, R = W / 64;
   if ((W !== 64 && W !== 128) || (im.height !== W && im.height !== W / 2)) {
-    throw new Error(`64×64・128×128（または旧形式の 64×32・128×64）のスキン画像を選んでください（この画像は ${im.width}×${im.height}）`);
+    throw new Error(T("err.skinSize", { w: im.width, h: im.height }));
   }
   const c = document.createElement("canvas");
   c.width = W; c.height = W;
@@ -561,6 +568,30 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 /* ---------------------------------------------------------------------
    補助アプリとの接続（PC内の WebSocket）
    --------------------------------------------------------------------- */
+/* ---------------------------------------------------------------------
+   画面の言語（言語ファイル）。文は補助アプリが /lang/<言語>.json で配る
+   （exe に埋め込んだものと、%AppData%\BlockTuber\lang に置いたもの。訳が無い文は英語・日本語で埋めてある）
+   --------------------------------------------------------------------- */
+const I18N = {
+  dict: {}, code: "ja",
+  async load(code) {
+    try {
+      const r = await fetch(`/lang/${encodeURIComponent(code || "current")}.json`, { cache: "no-store" });
+      if (r.ok) { this.dict = await r.json(); this.code = this.dict._code || code; }
+    } catch (e) {}
+    document.documentElement.lang = this.code;
+  },
+};
+// 文を取り出す。{name} を p.name で置き換える。無い文はキーのまま出す
+function T(key, p) {
+  let s = I18N.dict[key];
+  if (typeof s !== "string") s = key;
+  return p ? s.replace(/\{(\w+)\}/g, (m, k) => (k in p ? String(p[k]) : m)) : s;
+}
+// HTML に入れる文（言語ファイルは外から置けるので、必ず文字として扱う）
+const escHTML = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const H = (key, p) => escHTML(T(key, p));
+
 const Helper = {
   role: "view", ws: null, connected: false, started: false,
   dx: 0, dy: 0, cur: null, lastMove: -Infinity,
@@ -968,7 +999,9 @@ function startDisplay() {
   const host = el("stage", document.body);
   const rig = new SkinRig(host);
   if (rig.failed) {
-    host.innerHTML = '<p style="color:#fff;background:#000a;padding:12px;font:14px sans-serif">このブラウザでは3D表示（WebGL）が使えません。OBSの設定で「ブラウザソースのハードウェアアクセラレーション」を有効にしてください。</p>';
+    I18N.load("current").then(() => {
+      host.innerHTML = `<p style="color:#fff;background:#000a;padding:12px;font:14px sans-serif">${H("err.webgl")}</p>`;
+    });
     return;
   }
   Helper.oncfg = d => { if (d.skin) rig.set({ ...DEFAULTS, ...d.cfg }, d.skin); };
@@ -981,156 +1014,145 @@ function startDisplay() {
 /* =====================================================================
    設定ページ
    ===================================================================== */
-const UI_HTML = `
+// 設定ページの画面（文は言語ファイルから。I18N.load のあとで作る）
+const uiHTML = () => {
+  const q = key => `<button class="q" data-help="${key}" title="${H("q.title")}">?</button>`;
+  const seg = (key, items) => `<div class="seg" data-key="${key}">${items.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join("")}</div>`;
+  const range = (label, key, min, max, step, help) =>
+    `<div class="row"><span>${H(label)}${help ? q(help) : ""}</span><input type="range" data-key="${key}" min="${min}" max="${max}"${step ? ` step="${step}"` : ""}><output></output></div>`;
+  const check = (key, label, help, style) =>
+    `<label class="check"${style ? ` style="${style}"` : ""}><input type="checkbox" data-key="${key}">${H(label)}${help ? q(help) : ""}</label>`;
+  const card = (id, ico, title, body) =>
+    `<details class="card" data-card="${id}">
+      <summary><span class="ico">${ico}</span><span class="ttl">${H(title)}</span><span class="sum" id="sum-${id}"></span><span class="chev"></span></summary>
+      <div class="body">${body}</div>
+    </details>`;
+  const notOfficial = T("about.notOfficial");
+  return `
 <header class="bar">
   <h1>BlockTuber<small id="ver"></small></h1>
   <span class="status" id="barStatus"></span>
   <span class="spacer"></span>
   <span class="flash" id="barFlash"></span>
-  <button class="btn" id="barCopy">OBS用URLをコピー</button>
+  <button class="btn" id="barCopy">${H("bar.copy")}</button>
+  <label class="lang" title="${H("bar.lang")}">🌐<select id="langSel" aria-label="${H("bar.lang")}"></select>${q("lang")}</label>
 </header>
 <div class="app">
   <div class="preview-wrap">
     <div class="preview" id="preview">
-      <div class="empty" id="empty">右のパネルからスキン画像を読み込んでください</div>
-      <div class="hint">クリック・ドラッグで足元の位置を移動</div>
+      <div class="empty" id="empty">${H("preview.empty")}</div>
+      <div class="hint">${H("preview.hint")}</div>
     </div>
-    <p class="note">枠は配信画面（16:9）のイメージです。市松模様の部分は、OBSでは透明になります。</p>
+    <p class="note">${H("preview.note")}</p>
   </div>
   <aside class="panel">
-    <details class="card" data-card="skin">
-      <summary><span class="ico">🧍</span><span class="ttl">スキン</span><span class="sum" id="sum-skin"></span><span class="chev"></span></summary>
-      <div class="body">
-        <div class="line"><label class="file"><input type="file" id="file" accept="image/png">PNGファイルを選ぶ（64×64・128×128）</label><button class="q" data-help="file" title="説明を見る">?</button></div>
-        <div class="row two" style="margin-top:10px"><span>腕の太さ</span>
-          <div class="seg" data-key="arm"><button data-v="classic">デフォルト</button><button data-v="slim">スリム</button></div></div>
-        <label class="check"><input type="checkbox" data-key="overlay">2層目（帽子・上着）を表示</label>
-        <label class="check"><input type="checkbox" data-key="layer3d">2層目を立体にする<button class="q" data-help="layer3d" title="説明を見る">?</button></label>
-        <div class="row"><span>立体の厚み</span><input type="range" data-key="thick" min="2" max="15"><output></output></div>
-      </div>
-    </details>
+    ${card("skin", "🧍", "card.skin", `
+        <div class="line"><label class="file"><input type="file" id="file" accept="image/png">${H("skin.file")}</label>${q("file")}</div>
+        <div class="row two" style="margin-top:10px"><span>${H("skin.arm")}</span>
+          ${seg("arm", [["classic", H("skin.armClassic")], ["slim", H("skin.armSlim")]])}</div>
+        ${check("overlay", "skin.overlay")}
+        ${check("layer3d", "skin.layer3d", "layer3d")}
+        ${range("skin.thick", "thick", 2, 15)}`)}
 
-    <details class="card" data-card="pos">
-      <summary><span class="ico">📐</span><span class="ttl">配置</span><span class="sum" id="sum-pos"></span><span class="chev"></span></summary>
-      <div class="body">
-        <div class="row"><span>横の位置<button class="q" data-help="pos" title="説明を見る">?</button></span><input type="range" data-key="x" min="0" max="100"><output></output></div>
-        <div class="row"><span>縦の位置</span><input type="range" data-key="y" min="20" max="140"><output></output></div>
-        <div class="row"><span>大きさ</span><input type="range" data-key="size" min="10" max="120"><output></output></div>
-      </div>
-    </details>
+    ${card("pos", "📐", "card.pos", `
+        ${range("pos.x", "x", 0, 100, 0, "pos")}
+        ${range("pos.y", "y", 20, 140)}
+        ${range("pos.size", "size", 10, 120)}`)}
 
-    <details class="card" data-card="look">
-      <summary><span class="ico">🎨</span><span class="ttl">見た目</span><span class="sum" id="sum-look"></span><span class="chev"></span></summary>
-      <div class="body">
-        <div class="row two"><span>向き<button class="q" data-help="facing" title="説明を見る">?</button></span>
-          <div class="seg" data-key="facing"><button data-v="left">左向き</button><button data-v="right">右向き</button></div></div>
-        <div class="row"><span>左向きの角度</span><input type="range" data-key="angL" min="0" max="60"><output></output></div>
-        <div class="row"><span>右向きの角度</span><input type="range" data-key="angR" min="0" max="60"><output></output></div>
-        <div class="row two"><span>影</span>
-          <div class="seg" data-key="shade"><button data-v="flat">フラット</button><button data-v="shaded">立体的</button></div></div>
-        <div class="row"><span>見下ろし角度<button class="q" data-help="camPitch" title="説明を見る">?</button></span><input type="range" data-key="camPitch" min="0" max="25"><output></output></div>
-        <div class="row"><span>腕の開き<button class="q" data-help="armSpread" title="説明を見る">?</button></span><input type="range" data-key="armSpread" min="0" max="25"><output></output></div>
-      </div>
-    </details>
+    ${card("look", "🎨", "card.look", `
+        <div class="row two"><span>${H("look.facing")}${q("facing")}</span>
+          ${seg("facing", [["left", H("look.left")], ["right", H("look.right")]])}</div>
+        ${range("look.angL", "angL", 0, 60)}
+        ${range("look.angR", "angR", 0, 60)}
+        <div class="row two"><span>${H("look.shade")}</span>
+          ${seg("shade", [["flat", H("look.flat")], ["shaded", H("look.shaded")]])}</div>
+        ${range("look.camPitch", "camPitch", 0, 25, 0, "camPitch")}
+        ${range("look.armSpread", "armSpread", 0, 25, 0, "armSpread")}`)}
 
-    <details class="card" data-card="move">
-      <summary><span class="ico">🖱️</span><span class="ttl">動き</span><span class="sum" id="sum-move"></span><span class="chev"></span></summary>
-      <div class="body">
-        <div class="row two"><span>モード<button class="q" data-help="mode" title="説明を見る">?</button></span>
-          <div class="seg" data-key="mode"><button data-v="helper">マウス連動</button><button data-v="auto">自動</button></div></div>
+    ${card("move", "🖱️", "card.move", `
+        <div class="row two"><span>${H("move.mode")}${q("mode")}</span>
+          ${seg("mode", [["helper", H("move.helper")], ["auto", H("move.auto")]])}</div>
         <div id="extPanel"></div>
-        <div class="row"><span>マウス感度<button class="q" data-help="sens" title="説明を見る">?</button></span><input type="range" data-key="sens" min="2" max="40"><output></output></div>
-        <label class="check"><input type="checkbox" data-key="vert">マウスの上下でも頭を動かす</label>
+        ${range("move.sens", "sens", 2, 40, 0, "sens")}
+        ${check("vert", "move.vert")}
         <details class="sub">
-          <summary>細かい調整</summary>
-          <div class="row"><span>戻る速さ<button class="q" data-help="ret" title="説明を見る">?</button></span><input type="range" data-key="ret" min="0" max="100"><output></output></div>
-          <div class="row"><span>自動になるまで<button class="q" data-help="idleSec" title="説明を見る">?</button></span><input type="range" data-key="idleSec" min="1" max="15"><output></output></div>
-          <div class="row"><span>頭の回転<button class="q" data-help="maxYaw" title="説明を見る">?</button></span><input type="range" data-key="maxYaw" min="5" max="60"><output></output></div>
-          <div class="row"><span>体の追従<button class="q" data-help="follow" title="説明を見る">?</button></span><input type="range" data-key="follow" min="0" max="80"><output></output></div>
-          <div class="row"><span>ゆらぎ<button class="q" data-help="breath" title="説明を見る">?</button></span><input type="range" data-key="breath" min="0" max="100"><output></output></div>
-          <div class="row"><span>なめらかさ<button class="q" data-help="smooth" title="説明を見る">?</button></span><input type="range" data-key="smooth" min="0" max="100"><output></output></div>
-        </details>
-      </div>
-    </details>
+          <summary>${H("move.fine")}</summary>
+          ${range("move.ret", "ret", 0, 100, 0, "ret")}
+          ${range("move.idleSec", "idleSec", 1, 15, 0, "idleSec")}
+          ${range("move.maxYaw", "maxYaw", 5, 60, 0, "maxYaw")}
+          ${range("move.follow", "follow", 0, 80, 0, "follow")}
+          ${range("move.breath", "breath", 0, 100, 0, "breath")}
+          ${range("move.smooth", "smooth", 0, 100, 0, "smooth")}
+        </details>`)}
 
-    <details class="card" data-card="input">
-      <summary><span class="ico">🎮</span><span class="ttl">操作に合わせた動き</span><span class="sum" id="sum-input"></span><span class="chev"></span></summary>
-      <div class="body">
-        <label class="check"><input type="checkbox" data-key="clickSwing">クリックで腕を振る<button class="q" data-help="clickSwing" title="説明を見る">?</button></label>
-        <div class="row two" style="margin-left:22px"><span>振る腕</span>
-          <div class="seg" data-key="swingArm"><button data-v="right">右腕</button><button data-v="left">左腕</button></div></div>
+    ${card("input", "🎮", "card.input", `
+        ${check("clickSwing", "input.clickSwing", "clickSwing")}
+        <div class="row two" style="margin-left:22px"><span>${H("input.swingArm")}</span>
+          ${seg("swingArm", [["right", H("input.armRight")], ["left", H("input.armLeft")]])}</div>
         <div id="kbdBox" style="display:none">
-        <div class="subhead">キーボード</div>
-        <label class="check"><input type="checkbox" data-key="kbdWalk">W・A・S・D で歩く<button class="q" data-help="kbdWalk" title="説明を見る">?</button></label>
-        <label class="check" style="margin-left:22px"><input type="checkbox" data-key="kbdTurn">A・D でその方向へ少し向く</label>
-        <div class="row" style="margin-left:22px"><span>向く角度</span><input type="range" data-key="turnDeg" min="5" max="45" step="5"><output></output></div>
-        <label class="check"><input type="checkbox" data-key="kbdJump">スペースでジャンプ</label>
-        <label class="check"><input type="checkbox" data-key="kbdCrouch">しゃがむ<button class="q" data-help="kbdCrouch" title="説明を見る">?</button></label>
-        <div class="row two" style="margin-left:22px"><span>しゃがむキー</span>
-          <div class="seg" data-key="crouchKey"><button data-v="shift">Shift</button><button data-v="ctrl">Ctrl</button></div></div>
-        <p class="note" style="margin:6px 0 0">ON にした種類のキーだけを補助アプリが読みます。ほかのキーは読まずに捨て、記録や送信もしません。<button class="q" data-help="kbdRisk" title="説明を見る">?</button></p>
-        <p class="note" style="margin:4px 0 0;color:#f0a040">⚠ ゲームによってはチートを疑われたり、RTA の記録申請が通らなかったりする可能性があります。</p>
-        </div>
-      </div>
-    </details>
+        <div class="subhead">${H("input.keyboard")}</div>
+        ${check("kbdWalk", "input.kbdWalk", "kbdWalk")}
+        ${check("kbdTurn", "input.kbdTurn", "", "margin-left:22px")}
+        <div class="row" style="margin-left:22px"><span>${H("input.turnDeg")}</span><input type="range" data-key="turnDeg" min="5" max="45" step="5"><output></output></div>
+        ${check("kbdJump", "input.kbdJump")}
+        ${check("kbdCrouch", "input.kbdCrouch", "kbdCrouch")}
+        <div class="row two" style="margin-left:22px"><span>${H("input.crouchKey")}</span>
+          <div class="keypick"><span id="crouchName" class="keyname"></span><button class="btn sub" id="crouchSet">${H("input.keyChange")}</button></div></div>
+        <p class="note" id="crouchMsg" style="margin:2px 0 0 22px;color:#f0a040"></p>
+        <p class="note" style="margin:6px 0 0">${H("input.kbdNote")}${q("kbdRisk")}</p>
+        <p class="note" style="margin:4px 0 0;color:#f0a040">${H("input.kbdWarn")}</p>
+        </div>`)}
 
-    <details class="card" data-card="fuwa">
-      <summary><span class="ico">☁️</span><span class="ttl">ふわふわ・寝落ち</span><span class="sum" id="sum-fuwa"></span><span class="chev"></span></summary>
-      <div class="body">
-        <div class="row"><span>ふわふわの強さ<button class="q" data-help="fuwa" title="説明を見る">?</button></span><input type="range" data-key="fuwa" min="0" max="100"><output></output></div>
-        <label class="check"><input type="checkbox" data-key="fuwaArm">腕がふんわり揺れる</label>
-        <label class="check"><input type="checkbox" data-key="sleep">寝落ちモード<button class="q" data-help="sleep" title="説明を見る">?</button></label>
-        <div class="row"><span>寝るまで</span><input type="range" data-key="sleepSec" min="10" max="300" step="10"><output></output></div>
-      </div>
-    </details>
+    ${card("fuwa", "☁️", "card.fuwa", `
+        ${range("fuwa.fuwa", "fuwa", 0, 100, 0, "fuwa")}
+        ${check("fuwaArm", "fuwa.arm")}
+        ${check("sleep", "fuwa.sleep", "sleep")}
+        ${range("fuwa.sleepSec", "sleepSec", 10, 300, 10)}`)}
 
-    <details class="card" data-card="blink">
-      <summary><span class="ico">👁️</span><span class="ttl">まばたき</span><span class="sum" id="sum-blink"></span><span class="chev"></span></summary>
-      <div class="body">
-        <label class="check"><input type="checkbox" data-key="blink">自動でまばたきする</label>
-        <div class="row"><span>まばたきの間隔</span><input type="range" data-key="blinkEvery" min="2" max="10"><output></output></div>
-        <p class="note" style="margin:8px 0 4px">顔の<b style="color:#ffd23f">眉毛</b>と<b style="color:#3fd8ff">目</b>のマスを塗ると、まばたきします<button class="q" data-help="blink" title="説明を見る">?</button></p>
-        <div class="seg" data-key="faceTool"><button data-v="brow">眉毛</button><button data-v="eye">目</button><button data-v="erase">消す</button></div>
-        <div class="seg" data-key="faceTool" style="margin-top:4px"><button data-v="skin">肌の色を選ぶ</button><button data-v="skinLow">下の肌の色を選ぶ</button></div>
+    ${card("blink", "👁️", "card.blink", `
+        ${check("blink", "blink.auto")}
+        ${range("blink.every", "blinkEvery", 2, 10)}
+        <p class="note" style="margin:8px 0 4px">${H("blink.note", {}).replace("{brow}", `<b style="color:#ffd23f">${H("blink.brow")}</b>`).replace("{eye}", `<b style="color:#3fd8ff">${H("blink.eye")}</b>`)}${q("blink")}</p>
+        ${seg("faceTool", [["brow", H("blink.brow")], ["eye", H("blink.eye")], ["erase", H("blink.erase")]])}
+        <div class="seg" data-key="faceTool" style="margin-top:4px"><button data-v="skin">${H("blink.pickSkin")}</button><button data-v="skinLow">${H("blink.pickSkinLow")}</button></div>
         <canvas id="faceCanvas" width="192" height="192" style="display:block;margin:8px auto;cursor:crosshair;touch-action:none;border:1px solid var(--line)"></canvas>
-        <div class="row two"><span>肌の色</span><span class="swatch"><i id="faceSw"></i><span id="faceSwText" class="note"></span></span></div>
-        <div class="row two"><span>下の肌の色</span><span class="swatch"><i id="faceSwLow"></i><span id="faceSwLowText" class="note"></span></span></div>
-        <div class="row two"><span>閉じ方<button class="q" data-help="blinkStyle" title="説明を見る">?</button></span>
-          <div class="seg" data-key="blinkStyle"><button data-v="down">眉毛が下りる</button><button data-v="meet">上下から</button></div></div>
-        <div id="faceMeet"><div class="row"><span>下から上がる段</span><input type="range" data-key="lidRows" min="1" max="3"><output></output></div></div>
-        <button class="btn sub" id="faceTest">まばたきを試す</button>
-        <button class="btn sub" id="faceClear">眉毛・目の指定を消す</button>
-      </div>
-    </details>
+        <div class="row two"><span>${H("blink.skin")}</span><span class="swatch"><i id="faceSw"></i><span id="faceSwText" class="note"></span></span></div>
+        <div class="row two"><span>${H("blink.skinLow")}</span><span class="swatch"><i id="faceSwLow"></i><span id="faceSwLowText" class="note"></span></span></div>
+        <div class="row two"><span>${H("blink.style")}${q("blinkStyle")}</span>
+          ${seg("blinkStyle", [["down", H("blink.down")], ["meet", H("blink.meet")]])}</div>
+        <div id="faceMeet">${range("blink.lidRows", "lidRows", 1, 3)}</div>
+        <button class="btn sub" id="faceTest">${H("blink.test")}</button>
+        <button class="btn sub" id="faceClear">${H("blink.clear")}</button>`)}
 
-    <details class="card" data-card="obs">
-      <summary><span class="ico">📺</span><span class="ttl">OBSに載せる</span><span class="sum" id="sum-obs"></span><span class="chev"></span></summary>
-      <div class="body">
-        <p class="note">OBSの「ブラウザ」ソースのURL欄に貼り付けます<button class="q" data-help="obs" title="説明を見る">?</button></p>
+    ${card("obs", "📺", "card.obs", `
+        <p class="note">${H("obs.note")}${q("obs")}</p>
         <p class="note" style="margin:6px 0;color:var(--text);user-select:all">http://127.0.0.1:39391/view</p>
-        <button class="btn" id="copy">OBS用URLをコピー</button>
+        <button class="btn" id="copy">${H("obs.copy")}</button>
         <div class="copied" id="copied"></div>
-        <p class="note" id="appNote" style="display:none;margin-top:4px">補助アプリはOBSより先に起動してください。このウィンドウを閉じると、OBSのキャラは動かなくなります。</p>
-      </div>
-    </details>
+        <p class="note" id="appNote" style="display:none;margin-top:4px">${H("obs.appNote")}</p>`)}
 
-    <p class="note saved">設定は自動で保存され、OBSにすぐ反映されます。</p>
-    <button class="btn sub" id="reset">設定を初期値に戻す</button>
+    <p class="note saved">${H("saved")}</p>
+    <button class="btn sub" id="reset">${H("reset")}</button>
 
     <footer class="about">
-      <p>BlockTuber：Minecraft Java 版のスキン画像から、配信用の全身キャラを表示するツール</p>
+      <p>${H("about.desc")}</p>
       <p lang="en">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
-      <p>Minecraft の公式ツールではありません。Mojang・Microsoft とは関係ありません。</p>
-      <p>作者・お問い合わせ：shin_rikeigakari（rikeigakari.shigoto@gmail.com）</p>
-      <p><a href="/licenses" target="_blank" rel="noopener">ライセンス（MIT）と使用ライブラリ</a></p>
+      ${notOfficial ? `<p>${escHTML(notOfficial)}</p>` : ""}
+      <p>${H("about.contact", { name: "shin_rikeigakari", mail: "rikeigakari.shigoto@gmail.com" })}</p>
+      <p><a href="/licenses" target="_blank" rel="noopener">${H("about.licenses")}</a></p>
+      <p id="langDir"></p>
     </footer>
   </aside>
 </div>`;
+};
 
-const UNITS = { idleSec: "秒", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "秒ごと", lidRows: "段", fuwa: "%", sleepSec: "秒", turnDeg: "°" };
+// スライダーの横に出す単位（{n} に値が入る）
+const UNITS = { idleSec: "unit.sec", ret: "%", armSpread: "°", angL: "°", angR: "°", camPitch: "°", x: "%", y: "%", size: "%", maxYaw: "°", follow: "%", breath: "%", smooth: "%", blinkEvery: "unit.every", lidRows: "unit.rows", fuwa: "%", sleepSec: "unit.sec", turnDeg: "°" };
+const fmtUnit = (k, v) => { const u = UNITS[k]; return u && u.startsWith("unit.") ? T(u, { n: v }) : v + (u || ""); };
 
-function startSettings() {
-  document.body.insertAdjacentHTML("beforeend", UI_HTML);
+async function startSettings() {
+  await I18N.load("current");
+  document.body.insertAdjacentHTML("beforeend", uiHTML());
   const $ = id => document.getElementById(id);
   const preview = $("preview");
   const rig = new SkinRig(preview);
@@ -1145,22 +1167,50 @@ function startSettings() {
   const showHelper = () => {
     const st = $("barStatus");
     if (!Helper.connected) {
-      st.textContent = "○ 補助アプリとつながっていません（起動するまで設定は保存されません）";
+      st.textContent = T("status.noHelper");
       st.className = "status warn";
     } else if (Helper.views > 0) {
-      st.textContent = Helper.views > 1 ? `● OBSとつながっています（${Helper.views}）` : "● OBSとつながっています";
+      st.textContent = Helper.views > 1 ? T("status.obsN", { n: Helper.views }) : T("status.obs");
       st.className = "status ok";
     } else {
-      st.textContent = "● 起動中　OBSとはまだつながっていません";
+      st.textContent = T("status.waiting");
       st.className = "status warn";
     }
-    $("ver").textContent = Helper.version;
+    $("ver").textContent = Helper.version === "dev" ? T("ver.dev") : Helper.version;
     updateSummaries();
     if (Helper.connected && dirty) save();
   };
   if (window.blocktuberInApp) $("appNote").style.display = "";
 
   // 設定は補助アプリに送って保存してもらう（OBSにもそこから届く）
+  // しゃがむキーの表示名
+  let picking = false;  // 「変更」を押して、キーを待っているところ
+  const KEY_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 16: "Shift", 17: "Ctrl", 18: "Alt", 19: "Pause", 20: "CapsLock",
+    33: "PageUp", 34: "PageDown", 35: "End", 36: "Home", 37: "←", 38: "↑", 39: "→", 40: "↓", 45: "Insert", 46: "Delete",
+    93: "Menu", 106: "Num *", 107: "Num +", 109: "Num -", 110: "Num .", 111: "Num /", 144: "NumLock", 145: "ScrollLock" };
+  function keyNameOf(n) {
+    if ((n >= 65 && n <= 90) || (n >= 48 && n <= 57)) return String.fromCharCode(n);
+    if (n >= 96 && n <= 105) return "Num " + (n - 96);
+    if (n >= 112 && n <= 135) return "F" + (n - 111);
+    return KEY_NAMES[n] || "";
+  }
+  // 補助アプリ（keys_windows.go の crouchKeyAllowed）と同じ決まり：マウスのボタン・日本語入力の切り替え・Windows キー・Esc・W/A/S/D/スペースは不可
+  function crouchKeyOk(n) {
+    if (n < 0x08 || n > 0xFE) return false;
+    if ((n >= 0x15 && n <= 0x19) || (n >= 0x1C && n <= 0x1F) || n === 0xE5 || (n >= 0xF0 && n <= 0xF6)) return false;
+    if (n === 0x5B || n === 0x5C || n === 0x1B) return false;
+    return ![0x57, 0x41, 0x53, 0x44, 0x20].includes(n);
+  }
+  function crouchLabel(c) {
+    const v = c.crouchKey || "shift";
+    if (v === "shift") return "Shift";
+    if (v === "ctrl") return "Ctrl";
+    if (v === "xb1") return T("input.mouseBack");
+    if (v === "xb2") return T("input.mouseFwd");
+    const n = Number(String(v).slice(2));
+    return keyNameOf(n) || c.crouchKeyName || "Key " + n;
+  }
+
   function save() {
     if (!skin) return;
     dirty = !Helper.send({ t: "cfg", cfg, skin });
@@ -1169,18 +1219,19 @@ function startSettings() {
   // 閉じたカードのタイトルの横に出す、今の設定の一行
   function updateSummaries() {
     const put = (id, t) => { const n = $(id); if (n) n.textContent = t; };
-    put("sum-skin", skin ? `${cfg.arm === "slim" ? "スリム" : "デフォルト"}・2層目${cfg.overlay ? (cfg.layer3d ? "立体" : "あり") : "なし"}` : "未読み込み");
-    put("sum-pos", `横${cfg.x}% 縦${cfg.y}% 大きさ${cfg.size}%`);
-    put("sum-look", `${cfg.facing === "right" ? "右" : "左"}向き ${cfg.facing === "right" ? cfg.angR : cfg.angL}°`);
+    put("sum-skin", skin ? T("sum.skin", { arm: T(cfg.arm === "slim" ? "skin.armSlim" : "skin.armClassic"), layer: T(cfg.overlay ? (cfg.layer3d ? "sum.layer3d" : "sum.layerOn") : "sum.layerOff") }) : T("sum.notLoaded"));
+    put("sum-pos", T("sum.pos", { x: cfg.x, y: cfg.y, size: cfg.size }));
+    put("sum-look", T("sum.look", { facing: T(cfg.facing === "right" ? "look.right" : "look.left"), deg: cfg.facing === "right" ? cfg.angR : cfg.angL }));
     const modeBtn = document.querySelector('.seg[data-key="mode"] button.on');
     put("sum-move", modeBtn ? modeBtn.textContent : "");
     $("kbdBox").style.display = Helper.kbd ? "" : "none";   // キーボードの項目は、キーボードを読む版のときだけ出す
-    const kb = [cfg.clickSwing && `クリック(${cfg.swingArm === "left" ? "左腕" : "右腕"})`].concat(Helper.kbd ? [cfg.kbdWalk && "歩く", cfg.kbdJump && "ジャンプ", cfg.kbdCrouch && `しゃがむ(${cfg.crouchKey === "ctrl" ? "Ctrl" : "Shift"})`] : []).filter(Boolean);
-    put("sum-input", kb.length ? kb.join("・") : "使わない");
-    const fw = cfg.fuwa > 0 && cfg.fuwaArm ? `ふわふわ${cfg.fuwa}%` : "ふわふわなし";
-    put("sum-fuwa", fw + (cfg.sleep ? `・寝落ち${cfg.sleepSec}秒` : ""));
-    put("sum-blink", !(cfg.faceEye || []).length ? "眉毛・目が未設定" : cfg.blink ? `${cfg.blinkEvery}秒ごと` : "自動まばたきなし");
-    put("sum-obs", Helper.views > 0 ? "● つながっています" : "まだつながっていません");
+    const kb = [cfg.clickSwing && T("sum.click", { arm: T(cfg.swingArm === "left" ? "input.armLeft" : "input.armRight") })]
+      .concat(Helper.kbd ? [cfg.kbdWalk && T("sum.walk"), cfg.kbdJump && T("sum.jump"), cfg.kbdCrouch && T("sum.crouch", { key: crouchLabel(cfg) })] : []).filter(Boolean);
+    put("sum-input", kb.length ? kb.join(T("sum.sep")) : T("sum.none"));
+    const fw = cfg.fuwa > 0 && cfg.fuwaArm ? T("sum.fuwa", { n: cfg.fuwa }) : T("sum.noFuwa");
+    put("sum-fuwa", fw + (cfg.sleep ? T("sum.sleep", { n: cfg.sleepSec }) : ""));
+    put("sum-blink", !(cfg.faceEye || []).length ? T("sum.noFace") : cfg.blink ? T("sum.blinkEvery", { n: cfg.blinkEvery }) : T("sum.noBlink"));
+    put("sum-obs", Helper.views > 0 ? T("sum.obsOn") : T("sum.obsOff"));
   }
 
   // まばたきの拡大図を描く
@@ -1188,7 +1239,7 @@ function startSettings() {
     const cv = $("faceCanvas"), g = cv.getContext("2d"), px = rig.pixels;
     g.clearRect(0, 0, cv.width, cv.height);
     $("faceMeet").style.display = cfg.blinkStyle === "meet" ? "" : "none";
-    if (!px) { g.fillStyle = "#888"; g.font = "12px sans-serif"; g.fillText("スキンを読み込んでください", 18, 96); return; }
+    if (!px) { g.fillStyle = "#888"; g.font = "12px sans-serif"; g.fillText(T("blink.loadSkin"), 18, 96); return; }
     const N = Face.gridOf(px), CELL = cv.width / N, l = Face.lists(cfg, N);
     for (let i = 0; i < N * N; i++) {
       const p = Face.at(px, i);
@@ -1206,12 +1257,13 @@ function startSettings() {
     g.beginPath(); g.moveTo(N / 2 * CELL, 0); g.lineTo(N / 2 * CELL, N * CELL); g.stroke();   // 左右の目の境目
     const sk = Face.skinColor(px, cfg), low = Face.fromHex(cfg.faceSkinLow);
     $("faceSw").style.background = sk ? Face.hex(sk) : "transparent";
-    $("faceSwText").textContent = cfg.faceSkin ? cfg.faceSkin : "自動（一番多い色）";
+    $("faceSwText").textContent = cfg.faceSkin ? cfg.faceSkin : T("blink.skinAuto");
     $("faceSwLow").style.background = low ? Face.hex(low) : (sk ? Face.hex(sk) : "transparent");
-    $("faceSwLowText").textContent = low ? cfg.faceSkinLow : "肌の色と同じ";
+    $("faceSwLowText").textContent = low ? cfg.faceSkinLow : T("blink.skinLowSame");
   }
 
   function refresh(send) {
+    if (!picking) $("crouchName").textContent = crouchLabel(cfg);
     document.querySelectorAll("[data-key]").forEach(n => {
       const k = n.dataset.key;
       if (n.classList.contains("seg")) n.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === cfg[k]));
@@ -1219,7 +1271,7 @@ function startSettings() {
       else {
         n.value = cfg[k];
         const ext = EXT && EXT.format ? EXT.format(k, cfg[k]) : null;
-        n.nextElementSibling.textContent = ext != null ? ext : k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : cfg[k] + (UNITS[k] || "");
+        n.nextElementSibling.textContent = ext != null ? ext : k === "thick" ? (cfg[k] / 10).toFixed(1) : k === "sens" ? "×" + (cfg[k] / 10).toFixed(1) : fmtUnit(k, cfg[k]);
       }
     });
     drawFace();
@@ -1229,6 +1281,51 @@ function startSettings() {
     rig.set(cfg, skin);
     if (send !== false) save();
   }
+
+  // ---- しゃがむキーの変更：「変更」を押してから、使いたいキー（またはマウスのサイドボタン）を押す ----
+  // ここで見るのは設定画面の中で押したキーだけ（決めたあとは補助アプリがそのキー 1 つだけを読む）
+  function stopPick() {
+    picking = false;
+    $("crouchName").classList.remove("wait");
+    $("crouchSet").textContent = T("input.keyChange");
+    $("crouchName").textContent = crouchLabel(cfg);
+  }
+  $("crouchSet").addEventListener("click", e => {
+    e.currentTarget.blur();
+    if (picking) { stopPick(); return; }
+    picking = true;
+    $("crouchName").textContent = T("input.keyPress");
+    $("crouchName").classList.add("wait");
+    $("crouchSet").textContent = T("input.keyCancel");
+    $("crouchMsg").textContent = "";
+  });
+  window.addEventListener("keydown", e => {
+    if (!picking) return;
+    e.preventDefault(); e.stopPropagation();
+    const n = e.keyCode;
+    if (n === 27) { stopPick(); return; }  // Esc：やめる
+    let err = "";
+    if (n === 229 || n === 0) err = "input.keyIme";
+    else if ([0x57, 0x41, 0x53, 0x44, 0x20].includes(n)) err = "input.keyUsed";
+    else if (!crouchKeyOk(n)) err = "input.keyBad";
+    if (err) { $("crouchMsg").textContent = T(err); return; }
+    cfg.crouchKey = n === 16 ? "shift" : n === 17 ? "ctrl" : "vk" + n;
+    cfg.crouchKeyName = keyNameOf(n) || (e.key && e.key.length === 1 ? e.key.toUpperCase() : e.code || "");
+    $("crouchMsg").textContent = "";
+    stopPick(); refresh();
+  }, true);
+  window.addEventListener("mousedown", e => {
+    if (!picking) return;
+    if (e.button === 3 || e.button === 4) {  // マウスのサイドボタン（戻る・進む）
+      e.preventDefault();
+      cfg.crouchKey = e.button === 3 ? "xb1" : "xb2";
+      cfg.crouchKeyName = "";
+      $("crouchMsg").textContent = "";
+      stopPick(); refresh();
+    } else if (e.target.closest("#crouchSet") == null) stopPick();  // ほかの場所を押したらやめる
+  }, true);
+  // サイドボタンでページが「戻る」にならないように
+  window.addEventListener("mouseup", e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
 
   document.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
@@ -1246,7 +1343,7 @@ function startSettings() {
       skin = n.dataUrl;
       cfg.arm = n.slim ? "slim" : "classic";
       refresh();
-    } catch (err) { alert(err.message || "画像を読み込めませんでした"); }
+    } catch (err) { alert(err.message || T("err.skinRead")); }
     e.target.value = "";
   });
 
@@ -1272,51 +1369,46 @@ function startSettings() {
       try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
       ta.remove();
     }
-    $(where).textContent = ok ? "コピーしました。OBSのブラウザソースのURL欄に貼り付けてください。" : "コピーできませんでした。";
+    $(where).textContent = ok ? T("copy.ok") : T("copy.ng");
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => { $("copied").textContent = ""; $("barFlash").textContent = ""; }, 5000);
   }
 
-  // ---- 「？」の説明 ----
-  const HELP = {
-    file: "Minecraft Java 版のスキン画像（64×64 の PNG）を選びます。古い 64×32 の画像や、高解像度の 128×128 の画像も使えます。腕の太さ（デフォルト／スリム）は自動で判定します。",
-    layer3d: "帽子や上着（2層目）を、ピクセルごとに厚みのあるブロックにします（3D 風）。厚みは下の「立体の厚み」で変えられます。",
-    pos: "プレビューをクリック・ドラッグしても、足元の位置を動かせます。位置と大きさは、配信画面の幅・高さに対する割合です。",
-    facing: "キャラの体をどちらに向けるかと、その角度です。左向き・右向きそれぞれの角度を覚えておけます。",
-    camPitch: "キャラを少し上から見下ろす角度です。0° で真横から見た形になります。",
-    armSpread: "腕を体から少し開きます。0° だと直立して少し不自然に見えます。",
-    mode: "マウス連動：マウスを動かした方向に顔を向け、止まると正面に戻ります。メニュー画面などでカーソルが見えているときは、カーソルの方を向きます。マウスが止まって「自動になるまで」の秒数がたつと、自動の動きになります。\n自動：マウスを使わず、ときどき見回すように動きます。",
-    sens: "マウスを動かしたときに、どれだけ大きく顔を向けるかです。",
-    ret: "マウスを止めたあと、顔が正面に戻る速さです。",
-    idleSec: "マウス連動で、マウスが止まってから自動の動き（ときどき見回す）に切り替わるまでの秒数です。",
-    maxYaw: "顔を向ける角度の最大です。",
-    follow: "顔の向きに、体がどれだけついていくかです。0% だと体は動きません。",
-    breath: "呼吸のような、頭と胴体の小さな揺れの強さです。",
-    smooth: "動きのなめらかさです。大きいほどゆっくり滑らかに、小さいほどきびきび動きます。",
-    fuwa: "腕の揺れの大きさです。0% で止まります。",
-    kbdRisk: "キーボードを読む版は、ほかのアプリを使っている間のキー入力を読むしくみです（読むのは、ON にした種類のキーが押されているかどうかだけです）。そのため、ウイルス対策ソフトに怪しいと判断されたり、ゲームによってはチート対策にチートを疑われたり、RTA（スピードラン）の記録申請が通らなかったりする可能性があります。強いチート対策があるオンラインゲームや、記録を申請する走りでは使わないでください。心配な場合は、キーボードを一切読まない通常版（blocktuber.exe）を使ってください。",
-    kbdWalk: "W・A・S・D を押している間、その場で足と腕を振って歩きます。「A・D でその方向へ少し向く」を ON にすると、A・D を押している間だけ、今の向きから「向く角度」だけその方向を向き、離すと戻ります。",
-    kbdCrouch: "しゃがむキーを押している間、上半身を前に倒して低くなります。しゃがんだまま W・A・S・D を押すと、ゆっくり歩きます。マイクラの初期設定では、しゃがむのは Shift です。",
-    clickSwing: "マウスをクリックすると、キャラが腕を振ります（左クリックは大きく、右クリックは小さく）。振る腕は「振る腕」で選べます（キャラから見た左右。こちらを向いたキャラの右腕は、画面の左側にあります）。押し続けている間は、振り続けます。補助アプリは、ボタンを押した回数と、押し続けているかどうかだけを読みます。どこを押したかは読みません。OFF にすると数えません。",
-    sleep: "マウス連動のときに、「寝るまで」の時間マウスを動かさないと眠ります（自動モードでは眠りません）。寝ている間は首がこくりこくりと揺れ、まばたきの眉毛・目を塗ってあれば目を閉じ、頭の上に「Zzz」が出ます。マウスを動かすとハッと起きます。",
-    blink: "下の拡大図で、眉毛と目のマスを塗ってください（クリック・ドラッグ）。まばたきすると、目のマスの一番下の段まで眉毛が下りてきて目をふさぎます。\n肌の色は「肌の色を選ぶ」を押してから顔のマスをクリックして決めます（選ばないと、眉毛・目以外で一番多い色）。中央の線の左右で、別々の目として扱います。",
-    blinkStyle: "眉毛が下りる：眉毛が目の一番下の段まで下りてきます。\n上下から：眉毛が下りると同時に、目の下から「下の肌の色」が上がってきます。上がる段数は「下から上がる段」で変えられます。",
-    obs: "OBSで「ソースを追加 → ブラウザ」を選び、URL欄に下のURLを貼り付けます。幅1920・高さ1080がおすすめです。背景は透明なので、ゲーム画面の上に重ねられます。",
-  };
-  document.querySelector("aside.panel").addEventListener("click", e => {
+  // ---- 「？」の説明（言語ファイルの help.<キー>） ----
+  const onHelp = e => {
     const q = e.target.closest(".q");
     if (!q) return;
     e.preventDefault(); e.stopPropagation();   // ラベルの中の「？」を押しても、チェックが切り替わらないように
-    const host = q.closest(".row, label.check, .line, p") || q.parentElement;
+    const host = q.closest(".row, label.check, .line, p, header.bar label.lang") || q.parentElement;
     const next = host.nextElementSibling;
     if (next && next.classList.contains("helptext")) { next.remove(); q.classList.remove("on"); return; }
     const box = document.createElement("div");
     box.className = "helptext";
-    box.textContent = HELP[q.dataset.help] || "";
+    box.textContent = T("help." + q.dataset.help);
     box.style.whiteSpace = "pre-line";
+    if (host.matches("header.bar label.lang")) { box.style.flexBasis = "100%"; box.style.margin = "0"; }
     host.after(box);
     q.classList.add("on");
-  });
+  };
+  document.querySelector("aside.panel").addEventListener("click", onHelp);
+  document.querySelector("header.bar").addEventListener("click", onHelp);
+
+  // ---- 画面の言語 ----
+  if (location.protocol === "http:") {
+    fetch("/lang/list", { cache: "no-store" }).then(r => r.json()).then(info => {
+      const sel = $("langSel");
+      const opt = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); };
+      const autoName = (info.langs.find(l => l.code === info.auto) || {}).name || info.auto;
+      opt("auto", `${T("lang.auto")}：${autoName}`);
+      for (const l of info.langs) opt(l.code, l.name);
+      sel.value = info.choice && info.langs.some(l => l.code === info.choice) ? info.choice : "auto";
+      $("langDir").textContent = T("about.lang", { dir: info.dir });
+      sel.addEventListener("change", async () => {
+        try { await fetch("/api/lang", { method: "POST", body: sel.value }); } catch (e) {}
+        location.reload();   // 画面の文を作り直す（設定は補助アプリに保存されている）
+      });
+    }).catch(() => {});
+  }
 
   // ---- カードの開き閉め（覚えておく。最初はスキンと配置だけ開く） ----
   let cardOpen = { skin: true, pos: true };

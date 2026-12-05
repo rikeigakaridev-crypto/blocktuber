@@ -118,7 +118,7 @@ func runWebViewWindow(hInst uintptr) bool {
 		return false
 	}
 	if !registerRawMouse(hwnd) {
-		messageBox("マウスの読み取りを開始できませんでした。", mbIconError)
+		messageBox(T("app.mouseFail"), mbIconError)
 		pDestroyWindow.Call(hwnd)
 		return false
 	}

@@ -42,6 +42,8 @@ var (
 	pGetRawInputData         = user32.NewProc("GetRawInputData")
 	pGetCursorInfo           = user32.NewProc("GetCursorInfo")
 	pGetAsyncKeyState        = user32.NewProc("GetAsyncKeyState")
+	pGetUserDefaultUILang    = kernel32.NewProc("GetUserDefaultUILanguage")
+	pLCIDToLocaleName        = kernel32.NewProc("LCIDToLocaleName")
 	pGetSystemMetrics        = user32.NewProc("GetSystemMetrics")
 	pLoadIconW               = user32.NewProc("LoadIconW")
 	pLoadImageW              = user32.NewProc("LoadImageW")
@@ -203,6 +205,15 @@ var (
 // 押し続けている印があるボタンが、本当に今も押されているか確かめる（マウスの左右のボタンだけ。キーボードは見ない）。
 // 「離した」の知らせが届かないことがあり（別のウィンドウを押したときなど）、そのままだと腕を振り続けてしまうため
 func init() {
+	// Windows の表示言語（"ja-JP" など）。画面の言語を「自動」にしたときに使う
+	osLangCode = func() string {
+		id, _, _ := pGetUserDefaultUILang.Call()
+		buf := make([]uint16, 85) // LOCALE_NAME_MAX_LENGTH
+		if n, _, _ := pLCIDToLocaleName.Call(id&0xffff, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0); n == 0 {
+			return ""
+		}
+		return syscall.UTF16ToString(buf)
+	}
 	stillHeld = func(mask uint32) uint32 {
 		const vkLButton, vkRButton = 0x01, 0x02
 		if mask&1 != 0 {
@@ -232,8 +243,9 @@ func onRawInput(lParam uintptr) {
 	if *(*uint32)(unsafe.Pointer(&rawBuf[0])) != rimTypeMouse || size < 44 {
 		return
 	}
-	countClicks(*(*uint16)(unsafe.Pointer(&rawBuf[28]))) // ボタンを押した回数だけ（設定が OFF なら数えない）
-	if *(*uint16)(unsafe.Pointer(&rawBuf[24]))&1 != 0 {  // 絶対座標（ペンタブ・リモート操作など）は無視
+	countClicks(*(*uint16)(unsafe.Pointer(&rawBuf[28])))    // ボタンを押した回数だけ（設定が OFF なら数えない）
+	onMouseButtons(*(*uint16)(unsafe.Pointer(&rawBuf[28]))) // キーボードを読む版だけ：しゃがむボタンにしたサイドボタン（通常版は何もしない）
+	if *(*uint16)(unsafe.Pointer(&rawBuf[24]))&1 != 0 {     // 絶対座標（ペンタブ・リモート操作など）は無視
 		return
 	}
 	atomic.AddInt32(&input.dx, *(*int32)(unsafe.Pointer(&rawBuf[36])))
@@ -270,9 +282,9 @@ func refreshStatus() {
 		return
 	}
 	lastViews = views
-	text := "● 起動中　OBSとはまだつながっていません"
+	text := T("app.statusWaiting")
 	if views > 0 {
-		text = fmt.Sprintf("● 起動中　OBSとつながっています（%d）", views)
+		text = T("app.statusObs", "n", fmt.Sprint(views))
 	}
 	pSetWindowTextW.Call(hStatus, ptr(text))
 }
@@ -289,9 +301,9 @@ func wndProc(hwnd uintptr, m uint32, wParam, lParam uintptr) uintptr {
 		case idOpen:
 			openSettings()
 		case idCopy:
-			text := "コピーできませんでした"
+			text := T("app.copyNg")
 			if copyText(hwnd, viewURL) {
-				text = "コピーしました。OBSのブラウザソースのURL欄に貼り付けてください。"
+				text = T("app.copyOk")
 			}
 			pSetWindowTextW.Call(hFlash, ptr(text))
 			flashLeft = 5
@@ -355,11 +367,12 @@ func enableVisualStyles() {
 
 func main() {
 	runtime.LockOSThread()
+	initLang() // 画面の言語（メッセージにも使うので最初に）
 
 	// 二重起動の防止
 	_, _, err := pCreateMutexW.Call(0, 0, ptr("Local\\BlockTuberHelper"))
 	if errno, ok := err.(syscall.Errno); ok && errno == errAlready {
-		messageBox("補助アプリはすでに起動しています。", mbIconInfo)
+		messageBox(T("app.alreadyRunning"), mbIconInfo)
 		return
 	}
 
@@ -367,7 +380,7 @@ func main() {
 	theHub = newHub(theData)
 	setupLog()
 	if err := startServer(theHub); err != nil {
-		messageBox("通信用のポート（"+port+"）を開けませんでした。\n他のアプリが使っている可能性があります。\n\n"+err.Error(), mbIconError)
+		messageBox(T("app.portFail", "port", port)+"\n\n"+err.Error(), mbIconError)
 		return
 	}
 
@@ -468,7 +481,7 @@ func runSmallWindow(hInst uintptr) {
 	hwnd, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), ptr("BlockTuber "+version),
 		wsMainWindow, uintptr((int32(sw)-w)/2), uintptr((int32(sh)-h)/2), uintptr(w), uintptr(h), 0, 0, hInst, 0)
 	if hwnd == 0 {
-		messageBox("起動に失敗しました（ウィンドウを作れませんでした）。", mbIconError)
+		messageBox(T("app.windowFail"), mbIconError)
 		return
 	}
 
@@ -478,15 +491,15 @@ func runSmallWindow(hInst uintptr) {
 		return c
 	}
 	child("STATIC", "BlockTuber", 0, 20, 16, 340, 26, 0, fTitle)
-	hStatus = child("STATIC", "● 起動中", 0, 20, 46, 340, 22, idStatus, fBody)
-	child("BUTTON", "設定を開く", wsTabStop|bsDefPushButton, 20, 80, 164, 36, idOpen, fBody)
-	child("BUTTON", "OBS用URLをコピー", wsTabStop|bsPushButton, 196, 80, 164, 36, idCopy, fBody)
+	hStatus = child("STATIC", T("app.running"), 0, 20, 46, 340, 22, idStatus, fBody)
+	child("BUTTON", T("app.openSettings"), wsTabStop|bsDefPushButton, 20, 80, 164, 36, idOpen, fBody)
+	child("BUTTON", T("app.copy"), wsTabStop|bsPushButton, 196, 80, 164, 36, idCopy, fBody)
 	hFlash = child("STATIC", "", 0, 20, 122, 340, 20, idFlash, fSmall)
-	child("STATIC", "OBSのURL： "+viewURL+"\nOBSより先に起動してください。このウィンドウを閉じると終了します。", 0, 20, 146, 340, 40, idNote, fSmall)
-	child("BUTTON", "終了", wsTabStop|bsPushButton, 280, 176, 80, 28, idQuit, fBody)
+	child("STATIC", T("app.note", "url", viewURL), 0, 20, 146, 340, 40, idNote, fSmall)
+	child("BUTTON", T("app.quit"), wsTabStop|bsPushButton, 280, 176, 80, 28, idQuit, fBody)
 
 	if !registerRawMouse(hwnd) {
-		messageBox("マウスの読み取りを開始できませんでした。", mbIconError)
+		messageBox(T("app.mouseFail"), mbIconError)
 		return
 	}
 	startKeyboardIfWanted(hwnd)

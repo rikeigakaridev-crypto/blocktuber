@@ -60,7 +60,7 @@ var (
 )
 
 // バージョン。リリース用のビルドでは -ldflags "-X main.version=v0.1.0" のように埋め込む。
-var version = "開発版"
+var version = "dev" // 設定ページでは「開発版」（言語ファイルの ver.dev）と表示する
 
 // 自分自身のページ以外からのアクセスは断る（DNS リバインディング対策も兼ねて Host も見る）
 func sameOrigin(r *http.Request) bool {
@@ -246,9 +246,9 @@ var (
 
 	// キーボードを読む版（-tags keyboard、keys_windows.go）だけで設定される。通常版では false／nil のまま
 	keyboardBuild bool
-	keyFields     func() string                        // マウスの情報に足して送る項目（`,"k":1` の形）
-	setKeyGroups  func(walk, jump bool, crouch string) // 読むキーの種類（crouch：しゃがむキー "shift" / "ctrl"、"" = 読まない）
-	setKeyboard   func(on bool)                        // キーボードの読み取りを始める／止める
+	keyFields     func() string                             // マウスの情報に足して送る項目（`,"k":1` の形）
+	setKeyGroups  func(walk, jump bool, crouch string) bool // 読むキーの種類（crouch：しゃがむキー "shift" / "ctrl" / "vk<番号>" / "xb1" / "xb2"、"" = 読まない）。キーボードを読む必要があれば true
+	setKeyboard   func(on bool)                             // キーボードの読み取りを始める／止める
 	leftClicks    uint32
 	rightClicks   uint32
 	buttonsHeld   uint32                   // 押し続けているボタン（1 = 左、2 = 右）。押し続けている間、腕を振り続けるため
@@ -296,12 +296,11 @@ func applyCfg(cfg json.RawMessage) {
 		crouch := ""
 		if c.KbdCrouch {
 			crouch = "shift" // 初期値（マイクラの初期設定に合わせる）
-			if c.CrouchKey != nil && *c.CrouchKey == "ctrl" {
-				crouch = "ctrl"
+			if c.CrouchKey != nil && *c.CrouchKey != "" {
+				crouch = *c.CrouchKey
 			}
 		}
-		setKeyGroups(c.KbdWalk, c.KbdJump, crouch)
-		setKeyboard(c.KbdWalk || c.KbdJump || crouch != "")
+		setKeyboard(setKeyGroups(c.KbdWalk, c.KbdJump, crouch))
 	}
 }
 
@@ -483,6 +482,33 @@ func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
 func (h *hub) handlePage(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	// 言語：/lang/list（使える言語の一覧）、/lang/<言語>.json（文）、POST /api/lang（言語を選ぶ）
+	if strings.HasPrefix(r.URL.Path, "/lang/") {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		name := strings.TrimPrefix(r.URL.Path, "/lang/")
+		if name == "list" {
+			w.Write(langListJSON())
+			return
+		}
+		code := strings.TrimSuffix(name, ".json")
+		if code == name || (code != "current" && code != "auto" && !langCodeRe.MatchString(code)) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(langJSON(code))
+		return
+	}
+	if r.URL.Path == "/api/lang" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 64))
+		setLang(string(b), true)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	switch r.URL.Path {

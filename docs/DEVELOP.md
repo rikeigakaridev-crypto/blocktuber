@@ -12,6 +12,7 @@ blocktuber.exe（Go 製、Windows 用、これ1つで動く）
  │    /view       OBS 用の表示ページ（同じ index.html。パスで切り替え）
  │    /api/state  保存済みの設定（JSON）
  │    /licenses   ライセンス文（licenses.txt を埋め込み）
+ │    /lang/list  使える言語の一覧、/lang/<言語>.json 画面の文、POST /api/lang 言語を選ぶ
  │    /ext.js     追加機能用のスクリプト（公開版では空。server.go の ext* を参照）
  │    /ws?role=view|settings
  └─ 設定を %AppData%\BlockTuber\settings.json に保存し、表示ページへ中継
@@ -24,10 +25,17 @@ blocktuber.exe（Go 製、Windows 用、これ1つで動く）
 | `helper/webview_windows.go` | Windows 用：設定ページを表示するウィンドウ（WebView2） |
 | `helper/main_other.go` | Windows 以外のテスト用：マウスの代わりに模擬入力を流す |
 | `helper/web/index.html` | 設定ページと表示ページ（3D 表示・動き・UI すべて） |
+| `helper/i18n.go` | 画面の言語：言語ファイルの読み込み（埋め込み＋`%AppData%\BlockTuber\lang`）、選んだ言語の保存（`lang.txt`）、アプリ本体の文（`T()`） |
+| `helper/lang/*.json` | 言語ファイル（`ja.json`・`en.json`）。exe に埋め込む |
 | `helper/licenses.txt` | このツールと外部ライブラリのライセンス文 |
 | `helper/cmd/makeicon/` | アイコンを作るプログラム（`icon.png`・`icon.ico`・`rsrc_windows_amd64.syso` を出力） |
 | `helper/rsrc_windows_amd64.syso` | exe に埋め込むアイコン。Go のビルドが自動で取り込む |
 | `tools/overlap-check.mjs` | ちらつき（面の重なり）の回帰テスト |
+
+## 画面の文（言語ファイル）
+
+画面に出る文は、`helper/web/index.html` や Go のファイルに直接書かず、`helper/lang/ja.json` と `en.json` にキーを足して `T("キー")`（HTML に入れるときは `H("キー")`）で取り出してください。`{name}` は値に置き換わります。
+言語ファイルは外から置けるので、文は必ず文字として扱います（HTML として入れない）。
 
 ## ビルド
 

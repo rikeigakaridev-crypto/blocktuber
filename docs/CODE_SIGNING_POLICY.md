@@ -22,7 +22,7 @@ This program will not transfer any information to other networked systems unless
 BlockTuber communicates only inside the user's PC (`127.0.0.1`), between the helper app and the OBS browser source / settings page. It does not connect to the internet.
 
 - `blocktuber.exe` reads mouse movement, the cursor position while the cursor is visible, and mouse button presses and whether a button is held down (only while "swing the arm on click" is enabled). It does not read the keyboard at all.
-- `blocktuber-keyboard.exe` additionally reads whether the keys the user enabled in the settings (W/A/S/D, Space, and one crouch key: Shift or Ctrl) are pressed. All other keys are discarded immediately. Nothing is recorded, stored, or sent outside the PC. If all keyboard options are off, it does not read the keyboard at all.
+- `blocktuber-keyboard.exe` additionally reads whether the keys the user enabled in the settings (W/A/S/D, Space, and one crouch key chosen by the user, which can also be a mouse side button) are pressed. All other keys are discarded immediately. Nothing is recorded, stored, or sent outside the PC. If all keyboard options are off, it does not read the keyboard at all.
 
 Settings are saved only on the user's PC (`%AppData%\BlockTuber`).
 

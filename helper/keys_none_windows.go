@@ -12,3 +12,4 @@ const (
 func applyKeyboard(hwnd uintptr, on bool) {}
 func startKeyboardIfWanted(hwnd uintptr)  {}
 func onRawKey(buf []byte)                 {}
+func onMouseButtons(flags uint16)         {}

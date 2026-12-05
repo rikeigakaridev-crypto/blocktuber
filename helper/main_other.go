@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,8 @@ func (f *fakeInput) takeDelta() (int32, int32) {
 func (f *fakeInput) cursor() (bool, float64, float64) { return false, 0.5, 0.5 }
 
 func main() {
+	osLangCode = func() string { return strings.SplitN(os.Getenv("LANG"), ".", 2)[0] }
+	initLang()
 	s := newStore()
 	h := newHub(s)
 	if err := startServer(h); err != nil {
